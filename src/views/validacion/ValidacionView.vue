@@ -525,8 +525,13 @@ const catalogReviewReason = (reason: string | null) => ({
 
 const formatCatalogDelivery = (value: string | null) => {
   if (!value) return '—'
-  const [datePart, timePart = ''] = value.split(' ')
-  const [year, month, day] = datePart.split('-').map(Number)
+  const [datePart = '', timePart = ''] = value.split(' ')
+  if (!datePart) return '—'
+  const [yearPart, monthPart, dayPart] = datePart.split('-')
+  if (yearPart === undefined || monthPart === undefined || dayPart === undefined) return '—'
+  const year = Number(yearPart)
+  const month = Number(monthPart)
+  const day = Number(dayPart)
   const [hours = 0, minutes = 0, seconds = 0] = timePart.split(':').map(Number)
   const localDate = new Date(year, month - 1, day, hours, minutes, seconds)
   return localDate.toLocaleString('es-PE')

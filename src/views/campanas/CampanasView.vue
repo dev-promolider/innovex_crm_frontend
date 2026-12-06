@@ -1520,6 +1520,7 @@ const guardarImagenCampana = async (campanaId: number): Promise<{ ok: boolean; m
 
 const reintentarSubidaImagenCampana = async () => {
   if (!imagenCampanaPendienteId.value || !imagenCampanaSeleccionada.value) return
+  const isCreation = imagenCampanaPendienteEsCreacion.value
   errorSubidaImagenCampana.value = ''
   const result = await guardarImagenCampana(imagenCampanaPendienteId.value)
   if (!result.ok) {

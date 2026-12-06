@@ -193,7 +193,7 @@ const submitDatos = async () => {
       await validarPagoDeuda(Number(form.monto))
       iniciado.value = await iniciarPagoDeuda({
         monto: Number(form.monto),
-        ...(needsPayer ? { banco: form.banco, cedula: `${form.cedulaTipo}${form.cedula}`, telefono: `+58${form.telOperador.slice(1)}${form.telDigitos}` } : {}),
+        ...(needsPayer ? { banco: form.banco, cedula: `${form.cedulaTipo}${form.cedula}`, telefono: `+58${(form.telOperador ?? '').slice(1)}${form.telDigitos}` } : {}),
       })
     } else if (props.cuota) {
       iniciado.value = await iniciarPago({

@@ -119,7 +119,7 @@ const commissionStateLabel = (state: string) => ({
   pendiente_liberacion: 'Pendiente',
   liberada: 'Liberada',
   para_revision: 'Para revisión',
-}[state] ?? state.replaceAll('_', ' '))
+}[state] ?? state.replace(/_/g, ' '))
 
 const updateDateFrom = (value: string) => {
   filters.desde = value
