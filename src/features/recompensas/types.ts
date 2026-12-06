@@ -93,6 +93,45 @@ export interface RewardRedemptionFilters {
     membresia_id?: number
 }
 
+export type RewardModality = 'canje' | 'concurso'
+export type RewardSelectionCriteria = 'manual' | 'ranking_puntos' | 'ranking_ventas' | 'sorteo'
+export type RewardApplicationStatus =
+    | 'postulado'
+    | 'seleccionado'
+    | 'lista_espera'
+    | 'rechazado'
+    | 'cancelado'
+    | 'revocado'
+    | 'entregado'
+
+export interface RewardContest {
+    id: number
+    nombre: string
+    modalidad: RewardModality
+    fecha_cierre_postulacion: string | null
+    criterio_seleccion: RewardSelectionCriteria
+    total_postulantes: number
+}
+
+export interface RewardApplication {
+    id: number
+    recompensa_id: number
+    membresia_id: number
+    estado: RewardApplicationStatus
+    puntaje_al_cierre: number | string | null
+    posicion: number | null
+    fecha_postulacion: string | null
+    fecha_decision: string | null
+    fecha_confirmacion: string | null
+    fecha_limite_pago: string | null
+    motivo: string | null
+    usuario: {
+        id: number
+        nombre: string
+        apellido: string | null
+    } | null
+}
+
 export interface PaginationMeta {
     current_page: number
     last_page: number

@@ -61,13 +61,16 @@
                 <th>Categoría</th>
                 <th>Costo (Puntos)</th>
                 <th>Stock</th>
+                <th>Modalidad</th>
+                <th>Postulantes</th>
+                <th>Cierre</th>
                 <th>Acciones</th>
                 <th>Gestionar</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="recompensas.length === 0">
-                <td colspan="6" class="empty-state">No hay premios registrados. ¡Crea el primero!</td>
+                <td colspan="9" class="empty-state">No hay premios registrados. ¡Crea el primero!</td>
               </tr>
               <tr v-for="r in recompensas" :key="r.id">
                 <td>
@@ -94,10 +97,25 @@
                     {{ r.stock_disponible }} unid.
                   </span>
                 </td>
+                <td>{{ modalidadLabel(r.modalidad) }}</td>
+                <td>{{ r.modalidad === 'concurso' ? (r.total_postulantes ?? 0) : '—' }}</td>
+                <td>
+                  <span class="closure-badge" :class="`closure-${estadoCierre(r)}`">
+                    {{ estadoCierre(r) }}
+                  </span>
+                </td>
                 <td>
                   <button class="acc-toggle" :class="r.activo ? 'acc-activo' : 'acc-inactivo'" @click="toggleActivo(r)">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                     {{ r.activo ? 'Activo' : 'Inactivo' }}
+                  </button>
+                  <button
+                    v-if="r.modalidad === 'concurso'"
+                    class="postulations-link"
+                    type="button"
+                    @click="abrirPostulaciones(r)"
+                  >
+                    Ver postulaciones
                   </button>
                 </td>
                 <td>
@@ -126,6 +144,16 @@
 
       <div v-if="tabActivo === 'Motor Scoring'" class="card">
         <ScoringAdminPanel />
+      </div>
+    </div>
+
+    <div v-if="premioConPostulaciones" class="modal-overlay" @click.self="premioConPostulaciones = null">
+      <div class="modal modal-postulations">
+        <RewardPostulationsPanel
+          :reward="premioConPostulaciones"
+          @close="premioConPostulaciones = null"
+          @updated="cargarRecompensas"
+        />
       </div>
     </div>
 
@@ -160,6 +188,47 @@
               <span v-if="formErrors.costo_puntos" class="form-error">{{ formErrors.costo_puntos }}</span>
             </div>
           </div>
+          <div class="form-group">
+            <label>Modalidad *</label>
+            <select v-model="formPremio.modalidad" class="form-input">
+              <option value="canje">Canje</option>
+              <option value="concurso">Concurso</option>
+            </select>
+          </div>
+          <template v-if="formPremio.modalidad === 'concurso'">
+            <div class="form-group">
+              <label>Fecha de cierre de postulación *</label>
+              <input v-model="formPremio.fecha_cierre_postulacion" type="datetime-local" class="form-input" />
+              <span v-if="formErrors.fecha_cierre_postulacion" class="form-error">{{ formErrors.fecha_cierre_postulacion }}</span>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Criterio de selección *</label>
+                <select v-model="formPremio.criterio_seleccion" class="form-input">
+                  <option value="manual">Manual</option>
+                  <option value="ranking_puntos">Más puntos</option>
+                  <option value="ranking_ventas">Más ventas</option>
+                  <option value="sorteo">Sorteo</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Cupo de ganadores *</label>
+                <input v-model="formPremio.cupo_ganadores" type="number" min="1" step="1" class="form-input" />
+                <span v-if="formErrors.cupo_ganadores" class="form-error">{{ formErrors.cupo_ganadores }}</span>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Plazo de pago (días)</label>
+                <input v-model="formPremio.plazo_pago_dias" type="number" min="1" max="365" step="1" placeholder="Opcional" class="form-input" />
+                <span v-if="formErrors.plazo_pago_dias" class="form-error">{{ formErrors.plazo_pago_dias }}</span>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Condiciones</label>
+              <textarea v-model="formPremio.condiciones" placeholder="Condiciones del concurso" class="form-input form-textarea"></textarea>
+            </div>
+          </template>
           <div class="form-row">
             <div class="form-group">
               <label>Stock Disponible</label>
@@ -238,20 +307,29 @@ import ApiErrorState from '@/components/shared/ApiErrorState.vue'
 import RewardRedemptionsPanel from '@/features/recompensas/components/RewardRedemptionsPanel.vue'
 import ScoringAdminPanel from '@/features/recompensas/components/ScoringAdminPanel.vue'
 import MarketplacePointsConfigPanel from '@/features/recompensas/components/MarketplacePointsConfigPanel.vue'
+import RewardPostulationsPanel from '@/features/recompensas/components/RewardPostulationsPanel.vue'
 import { useAuthenticatedSession } from '../../composables/useAuthenticatedSession'
 import { getApiErrorMessage } from '@/utils/apiErrorMessage'
+import type { RewardContest, RewardModality, RewardSelectionCriteria } from '@/features/recompensas/types'
 
 const API_BASE = API_BASE_URL
 const { authHeaders, logout: cerrarSesion } = useAuthenticatedSession()
 
 
 const toIsoDateTime = (value: string) => value ? new Date(value).toISOString() : null
+const toLocalDateTimeInput = (value: string | null) => {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (part: number) => String(part).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
 const toLaravelBoolean = (value: boolean) => (value ? '1' : '0')
 
 const hdrs = () => authHeaders({ 'Content-Type': 'application/json' })
 
 // ── State ──
-const recompensas  = ref<any[]>([])
+const recompensas  = ref<Record<string, any>[]>([])
 const cargando     = ref(false)
 const errorCatalogo = ref('')
 const guardando    = ref(false)
@@ -268,6 +346,7 @@ const modoEdicion  = ref(false)
 const premioEditando = ref<any>(null)
 const modalEliminar = ref(false)
 const premioAEliminar = ref<any>(null)
+const premioConPostulaciones = ref<RewardContest | null>(null)
 const formErrors   = ref<Record<string, string>>({})
 const imagenPremio = ref<File | null>(null)
 const imagenPreviewTemporal = ref('')
@@ -275,7 +354,13 @@ const formPremio   = ref({
   nombre: '', descripcion: '', tipo_premio: 'propio',
   proveedor_alianza: '',
   costo_puntos: '', stock_disponible: '', puntaje_minimo_desbloqueo: '0',
-  disponible_desde: '', disponible_hasta: '', imagen_url: '', activo: true
+  disponible_desde: '', disponible_hasta: '', imagen_url: '', activo: true,
+  modalidad: 'canje' as RewardModality,
+  fecha_cierre_postulacion: '',
+  criterio_seleccion: 'manual' as RewardSelectionCriteria,
+  plazo_pago_dias: '',
+  condiciones: '',
+  cupo_ganadores: '1',
 })
 const imagenPreviewUrl = computed(() => imagenPreviewTemporal.value || formPremio.value.imagen_url || '')
 
@@ -302,6 +387,29 @@ const iconoPremio = (tipo: string) => ({
   alianza_estrategica: '🎫',
   experiencia_vip:     '🧴',
 }[tipo] ?? '🎁')
+
+const modalidadLabel = (modalidad: string | null | undefined) => (
+  modalidad === 'concurso' ? 'Concurso' : 'Canje'
+)
+
+const estadoCierre = (reward: Record<string, any>) => {
+  if (reward.modalidad !== 'concurso') return '—'
+  if (!reward.fecha_cierre_postulacion) return 'Sin fecha'
+  const closesAt = new Date(reward.fecha_cierre_postulacion).getTime()
+  if (!Number.isFinite(closesAt)) return 'Sin fecha'
+  return closesAt <= Date.now() ? 'Cerrado' : 'Abierto'
+}
+
+const abrirPostulaciones = (reward: Record<string, any>) => {
+  premioConPostulaciones.value = {
+    id: Number(reward.id),
+    nombre: String(reward.nombre),
+    modalidad: reward.modalidad === 'concurso' ? 'concurso' : 'canje',
+    fecha_cierre_postulacion: reward.fecha_cierre_postulacion ?? null,
+    criterio_seleccion: reward.criterio_seleccion ?? 'manual',
+    total_postulantes: Number(reward.total_postulantes ?? 0),
+  }
+}
 
 const resetImagenPreviewTemporal = () => {
   if (imagenPreviewTemporal.value) {
@@ -346,7 +454,13 @@ const abrirModalNuevo = () => {
   premioEditando.value = null
   formErrors.value    = {}
   resetImagenPreviewTemporal()
-  formPremio.value    = { nombre: '', descripcion: '', tipo_premio: 'propio', proveedor_alianza: '', costo_puntos: '', stock_disponible: '', puntaje_minimo_desbloqueo: '0', disponible_desde: '', disponible_hasta: '', imagen_url: '', activo: true }
+  formPremio.value    = {
+    nombre: '', descripcion: '', tipo_premio: 'propio', proveedor_alianza: '',
+    costo_puntos: '', stock_disponible: '', puntaje_minimo_desbloqueo: '0',
+    disponible_desde: '', disponible_hasta: '', imagen_url: '', activo: true,
+    modalidad: 'canje', fecha_cierre_postulacion: '', criterio_seleccion: 'manual',
+    plazo_pago_dias: '', condiciones: '', cupo_ganadores: '1',
+  }
   imagenPremio.value = null
   modalPremio.value   = true
 }
@@ -368,6 +482,12 @@ const abrirModalEditar = (r: any) => {
     disponible_hasta:          r.disponible_hasta ? r.disponible_hasta.slice(0, 16) : '',
     imagen_url:                r.imagen_url ?? '',
     activo:                    r.activo,
+    modalidad:                 r.modalidad === 'concurso' ? 'concurso' : 'canje',
+    fecha_cierre_postulacion:   toLocalDateTimeInput(r.fecha_cierre_postulacion ?? null),
+    criterio_seleccion:         r.criterio_seleccion ?? 'manual',
+    plazo_pago_dias:            r.plazo_pago_dias != null ? String(r.plazo_pago_dias) : '',
+    condiciones:                r.condiciones ?? '',
+    cupo_ganadores:             String(r.cupo_ganadores ?? 1),
   }
   imagenPremio.value = null
   modalPremio.value = true
@@ -382,6 +502,27 @@ const guardarPremio = async () => {
   formErrors.value = {}
   if (!formPremio.value.nombre.trim())  { formErrors.value.nombre = 'El nombre es obligatorio.'; return }
   if (!formPremio.value.costo_puntos)   { formErrors.value.costo_puntos = 'El costo es obligatorio.'; return }
+  if (formPremio.value.modalidad === 'concurso') {
+    const closesAt = new Date(formPremio.value.fecha_cierre_postulacion).getTime()
+    if (!formPremio.value.fecha_cierre_postulacion || !Number.isFinite(closesAt) || closesAt <= Date.now()) {
+      formErrors.value.fecha_cierre_postulacion = 'El cierre de postulación debe ser una fecha futura.'
+      return
+    }
+
+    const winners = Number(formPremio.value.cupo_ganadores)
+    if (!Number.isInteger(winners) || winners < 1) {
+      formErrors.value.cupo_ganadores = 'El cupo debe ser un número entero mayor que cero.'
+      return
+    }
+
+    if (formPremio.value.plazo_pago_dias !== '') {
+      const paymentDays = Number(formPremio.value.plazo_pago_dias)
+      if (!Number.isInteger(paymentDays) || paymentDays < 1 || paymentDays > 365) {
+        formErrors.value.plazo_pago_dias = 'El plazo debe ser un número entero entre 1 y 365 días.'
+        return
+      }
+    }
+  }
 
   guardando.value = true
   try {
@@ -396,6 +537,22 @@ const guardarPremio = async () => {
       disponible_desde:          toIsoDateTime(formPremio.value.disponible_desde),
       disponible_hasta:          toIsoDateTime(formPremio.value.disponible_hasta),
       activo:                    formPremio.value.activo,
+      modalidad:                 formPremio.value.modalidad,
+      fecha_cierre_postulacion:  formPremio.value.modalidad === 'concurso'
+        ? toIsoDateTime(formPremio.value.fecha_cierre_postulacion)
+        : null,
+      criterio_seleccion:        formPremio.value.modalidad === 'concurso'
+        ? formPremio.value.criterio_seleccion
+        : null,
+      plazo_pago_dias:           formPremio.value.modalidad === 'concurso' && formPremio.value.plazo_pago_dias !== ''
+        ? Number(formPremio.value.plazo_pago_dias)
+        : null,
+      condiciones:               formPremio.value.modalidad === 'concurso'
+        ? (formPremio.value.condiciones.trim() || null)
+        : null,
+      cupo_ganadores:            formPremio.value.modalidad === 'concurso'
+        ? Number(formPremio.value.cupo_ganadores)
+        : 1,
     }
 
     const url    = modoEdicion.value ? `${API_BASE}/workspace/admin/recompensas/${premioEditando.value.id}` : `${API_BASE}/workspace/admin/recompensas`
@@ -571,6 +728,10 @@ html, body, #app { margin:0!important; padding:0!important; height:100%!importan
 .delete-btn { background:#fff1f2; border:none; color:#be123c; cursor:pointer; padding:6px; border-radius:8px; transition:background 0.15s; }
 .delete-btn:hover { background:#ffe4e6; }
 .empty-state { text-align:center; color:#999; padding:40px; font-size:13px; }
+.closure-badge { display:inline-block; padding:4px 9px; border-radius:20px; background:#f1f5f9; color:#475569; font-size:11px; font-weight:600; white-space:nowrap; }
+.closure-Abierto { background:#dcfce7; color:#166534; }
+.closure-Cerrado { background:#fee2e2; color:#b91c1c; }
+.postulations-link { display:block; margin-top:6px; border:0; padding:0; background:none; color:#1a6ab5; cursor:pointer; font-size:11px; font-weight:600; white-space:nowrap; }
 .placeholder-panel { border:1px solid #e2e8f0; border-radius:16px; padding:20px; display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:18px; background:linear-gradient(180deg,#ffffff 0%,#f8fbff 100%); }
 .placeholder-copy h3 { margin:0 0 10px; font-size:18px; color:#162236; }
 .placeholder-copy p { margin:0; font-size:13px; color:#64748b; line-height:1.6; }
@@ -580,6 +741,7 @@ html, body, #app { margin:0!important; padding:0!important; height:100%!importan
 .placeholder-item span { font-size:12px; color:#64748b; line-height:1.5; }
 .modal-overlay { position:fixed; inset:0; background:rgba(0,0,0,0.5); display:flex; align-items:center; justify-content:center; z-index:200; }
 .modal { background:white; border-radius:12px; width:500px; max-width:95vw; box-shadow:0 20px 60px rgba(0,0,0,0.2); max-height:90vh; overflow-y:auto; }
+.modal-postulations { width:1100px; padding:22px; }
 .modal-sm { width:460px; }
 .modal-header { display:flex; align-items:center; justify-content:space-between; padding:20px 24px 0; }
 .modal-header h2 { font-size:16px; font-weight:700; color:#1a1a1a; margin:0; }
