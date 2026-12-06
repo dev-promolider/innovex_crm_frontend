@@ -89,10 +89,17 @@ const handleExport = () => {
   void exportarClientes()
 }
 
+const selectedClienteId = ref<number | null>(null)
+
 const openDetail = (cliente: ClienteListItem) => {
   selectedClienteName.value = `${cliente.nombres} ${cliente.apellidos}`.trim()
+  selectedClienteId.value = cliente.id
   detailOpen.value = true
   void fetchDetalle(cliente.id)
+}
+
+const retryDetail = () => {
+  if (selectedClienteId.value !== null) void fetchDetalle(selectedClienteId.value)
 }
 
 const estadoLabel = (estado: EstadoPedido | null) =>
@@ -252,7 +259,10 @@ onBeforeUnmount(() => {
       @close="detailOpen = false"
     >
       <div v-if="isDetailLoading" class="detail-state" role="status">Cargando el historial de pedidos…</div>
-      <div v-else-if="detailError" class="detail-state detail-error" role="alert">{{ detailError }}</div>
+      <div v-else-if="detailError" class="detail-state detail-error" role="alert">
+        <span>{{ detailError }}</span>
+        <button type="button" class="clients-retry" @click="retryDetail">Reintentar</button>
+      </div>
       <template v-else-if="detalle">
         <dl class="client-contact">
           <div><dt>Cédula</dt><dd>{{ detalle.documento || '—' }}</dd></div>

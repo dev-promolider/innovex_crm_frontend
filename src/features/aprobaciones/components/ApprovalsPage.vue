@@ -1,337 +1,181 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import ApiErrorState from '@/components/shared/ApiErrorState.vue'
+import AppModal from '@/components/shared/AppModal.vue'
+import { formatDateTime } from '@/utils/formatters'
 import ApprovalDetailDialog from './ApprovalDetailDialog.vue'
 import ApprovalsTable from './ApprovalsTable.vue'
 import { useWorkspaceApprovalsApi } from '../composables/useWorkspaceApprovalsApi'
-import type { ApprovalQueueFilter } from '../types'
 
+type Action = 'aprobar' | 'rechazar' | 'suspender' | 'reactivar'
 const {
-  approvals,
-  approvalDetail,
-  activeFilter,
-  isLoading,
-  isDetailLoading,
-  mutatingApprovalId,
-  errorMessage,
-  detailErrorMessage,
-  successMessage,
-  pagination,
-  clearMessages,
-  fetchApprovals,
-  fetchApprovalDetail,
-  approve,
-  reject,
-  suspend,
-  reactivate,
+  approvals, statistics, approvalDetail, isLoading, isDetailLoading, mutatingApprovalId,
+  errorMessage, detailErrorMessage, successMessage, lastUpdated, clearMessages,
+  refresh, fetchApprovalDetail, mutate,
 } = useWorkspaceApprovalsApi()
 
-const filters = reactive({
-  search: '',
+const filters = reactive({ search: '', status: 'todos', rank: 'todos', from: '', to: '' })
+const debouncedSearch = ref('')
+const page = ref(1)
+const pageSize = 20
+const detailOpen = ref(false)
+const selectedId = ref<number | null>(null)
+const action = ref<Action | null>(null)
+const actionId = ref<number | null>(null)
+const reason = ref('')
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+
+watch(() => filters.search, value => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => { debouncedSearch.value = value.trim().toLocaleLowerCase() }, 300)
 })
+watch(() => [debouncedSearch.value, filters.status, filters.rank, filters.from, filters.to], () => { page.value = 1 })
+onBeforeUnmount(() => clearTimeout(searchTimer))
 
-const detailDialogOpen = shallowRef(false)
-const selectedApprovalId = shallowRef<number | null>(null)
-
-const filteredApprovals = computed(() => {
-  const query = filters.search.trim().toLowerCase()
-
-  if (!query) {
-    return approvals.value
-  }
-
-  return approvals.value.filter((approval) => {
-    const values = [
-      approval.usuario.nombre,
-      approval.usuario.apellido,
-      approval.usuario.email,
-      approval.usuario.numero_documento,
-      approval.rango?.nombre_rango ?? '',
-      approval.referente?.usuario?.nombre ?? '',
-      approval.referente?.usuario?.apellido ?? '',
-      approval.estado_validacion,
-    ]
-
-    return values.some((value) => value.toLowerCase().includes(query))
-  })
+const ranks = computed(() => {
+  const found = new Map<number, string>()
+  approvals.value.forEach(item => { if (item.rango) found.set(item.rango.id, item.rango.nombre_rango) })
+  return [...found.entries()].sort((a, b) => a[1].localeCompare(b[1]))
 })
-
-const pendingCount = computed(() => approvals.value.filter((approval) => approval.estado_validacion === 'revision_admin').length)
-const activeCount = computed(() => approvals.value.filter((approval) => approval.estado_validacion === 'activa').length)
-const suspendedCount = computed(() => approvals.value.filter((approval) => approval.estado_validacion === 'suspendida').length)
-
-const loadPage = async (page = 1, filter: ApprovalQueueFilter = activeFilter.value) => {
-  await fetchApprovals(page, filter)
+const filteredApprovals = computed(() => approvals.value.filter(item => {
+  const query = debouncedSearch.value
+  const searchable = [
+    item.usuario.nombre, item.usuario.apellido, `${item.usuario.nombre} ${item.usuario.apellido}`,
+    item.usuario.email, item.usuario.numero_documento, item.rango?.nombre_rango,
+    item.referente?.usuario?.nombre, item.referente?.usuario?.apellido, item.estado_validacion,
+  ]
+  const day = item.created_at?.slice(0, 10)
+  return (!query || searchable.some(value => value?.toLocaleLowerCase().includes(query)))
+    && (filters.status === 'todos' || item.estado_validacion === filters.status)
+    && (filters.rank === 'todos' || String(item.rango?.id) === filters.rank)
+    && (!filters.from || (day != null && day >= filters.from))
+    && (!filters.to || (day != null && day <= filters.to))
+}))
+const lastPage = computed(() => Math.max(1, Math.ceil(filteredApprovals.value.length / pageSize)))
+watch(lastPage, value => { if (page.value > value) page.value = value })
+const visibleApprovals = computed(() => filteredApprovals.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+const statusOptions = [
+  ['todos', 'Todos'], ['revision_admin', 'En revisión'], ['pendiente_activacion', 'Pendiente de activación'],
+  ['activa', 'Activa'], ['suspendida', 'Suspendida'], ['rechazada', 'Rechazada'],
+  ['bloqueada_riesgo', 'Bloqueada por riesgo'], ['retirada', 'Retirada'],
+]
+const cards = computed(() => [
+  { label: 'En revisión', value: statistics.value?.en_revision },
+  { label: 'Pendientes de activación', value: statistics.value?.pendiente_activacion },
+  { label: 'Activas', value: statistics.value?.activas },
+  { label: 'Suspendidas', value: statistics.value?.suspendidas },
+])
+const actionTitles: Record<Action, string> = {
+  aprobar: 'Confirmar aprobación', rechazar: 'Rechazar solicitud',
+  suspender: 'Suspender distribuidor', reactivar: 'Confirmar reactivación',
 }
+const requiresReason = computed(() => action.value === 'rechazar' || action.value === 'suspender')
 
-const handleFilterChange = async (filter: ApprovalQueueFilter) => {
-  if (filter === activeFilter.value && pagination.current_page === 1) {
-    return
-  }
-
-  await loadPage(1, filter)
+const openDetail = (id: number) => {
+  selectedId.value = id
+  detailOpen.value = true
+  void fetchApprovalDetail(id)
 }
-
-const openDetailDialog = async (approvalId: number) => {
+const openAction = (id: number, next: Action) => {
   clearMessages()
-  selectedApprovalId.value = approvalId
-  detailDialogOpen.value = true
-  await fetchApprovalDetail(approvalId)
+  detailOpen.value = false
+  actionId.value = id
+  action.value = next
+  reason.value = ''
 }
-
-const retryApprovalDetail = () => {
-  if (selectedApprovalId.value !== null) void fetchApprovalDetail(selectedApprovalId.value)
+const closeAction = () => {
+  if (mutatingApprovalId.value !== null) return
+  action.value = null
+  actionId.value = null
 }
-
-const closeDetailDialog = () => {
-  detailDialogOpen.value = false
-}
-
-const handleApprove = async (approvalId: number) => {
-  try {
-    await approve(approvalId)
-  } catch {
-    return
+const submitAction = async () => {
+  if (!action.value || actionId.value === null || (requiresReason.value && !reason.value.trim())) return
+  const succeeded = await mutate(actionId.value, action.value, requiresReason.value ? reason.value.trim() : undefined)
+  if (succeeded) {
+    action.value = null
+    actionId.value = null
   }
 }
-
-const handleReject = async (approvalId: number, motivo: string) => {
-  try {
-    await reject(approvalId, motivo)
-  } catch {
-    return
-  }
-}
-
-const handleSuspend = async (approvalId: number, motivo: string) => {
-  try {
-    await suspend(approvalId, motivo)
-  } catch {
-    return
-  }
-}
-
-const handleReactivate = async (approvalId: number) => {
-  try {
-    await reactivate(approvalId)
-  } catch {
-    return
-  }
-}
-
-onMounted(async () => {
-  await loadPage()
-})
+onMounted(() => { void refresh() })
 </script>
 
 <template>
   <div class="page-body admin-list-page approvals-page">
     <div class="admin-list-page__header">
       <div>
-        <h1 class="admin-list-page__title">Aprobaciones de membresia</h1>
-        <p class="admin-list-page__subtitle">
-          Revisa solicitudes de ingreso, evidencia de identidad y estados operativos antes de habilitar a cada distribuidor.
-        </p>
+        <h1 class="admin-list-page__title">Aprobaciones de membresía</h1>
+        <p class="admin-list-page__subtitle">Revisa solicitudes y estados de membresía.</p>
+        <p class="updated">Última actualización: {{ lastUpdated ? formatDateTime(lastUpdated) : 'No disponible' }}</p>
       </div>
+      <button type="button" class="admin-btn admin-btn--outline" :disabled="isLoading" @click="refresh">Actualizar</button>
+    </div>
 
-      <div class="admin-list-page__actions">
-        <button class="admin-btn admin-btn--outline" @click="loadPage(pagination.current_page)">
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-4.5"/></svg>
-          Actualizar
+    <ApiErrorState v-if="errorMessage === 'No tienes permiso para ver las aprobaciones'" :message="errorMessage" @retry="refresh" />
+    <template v-else>
+      <section class="admin-kpi-grid" aria-label="Estadísticas de aprobaciones">
+        <div v-for="card in cards" :key="card.label" class="admin-kpi-card">
+          <span v-if="isLoading" class="kpi-skeleton" aria-label="Cargando" />
+          <span v-else class="admin-kpi-card__value">{{ card.value ?? '—' }}</span>
+          <span class="admin-kpi-card__label">{{ card.label }}</span>
+        </div>
+      </section>
+
+      <div v-if="successMessage" class="admin-alert admin-alert--success" role="status">
+        {{ successMessage }} <button class="admin-alert__close" @click="clearMessages">✕</button>
+      </div>
+      <ApiErrorState v-if="errorMessage && !action" :message="errorMessage" @retry="refresh" />
+
+      <div v-if="!errorMessage || action" class="admin-surface-card approvals-card">
+        <div class="admin-section-header"><div><h2 class="admin-section-title">Aprobaciones</h2><p class="admin-section-sub">{{ isLoading ? 'Cargando...' : `${filteredApprovals.length} resultados` }}</p></div></div>
+        <div class="filters">
+          <label>Buscar<input v-model="filters.search" type="search" placeholder="Nombre, correo o documento" /></label>
+          <label>Estado<select v-model="filters.status"><option v-for="option in statusOptions" :key="option[0]" :value="option[0]">{{ option[1] }}</option></select></label>
+          <label>Rango<select v-model="filters.rank"><option value="todos">Todos</option><option v-for="[id, name] in ranks" :key="id" :value="String(id)">{{ name }}</option></select></label>
+          <label>Desde<input v-model="filters.from" type="date" :max="filters.to || undefined" /></label>
+          <label>Hasta<input v-model="filters.to" type="date" :min="filters.from || undefined" /></label>
+        </div>
+        <ApprovalsTable :approvals="visibleApprovals" :loading="isLoading" :mutating-approval-id="mutatingApprovalId" @review="openDetail" @action="openAction" />
+        <div class="admin-table-footer">
+          <span class="admin-table-count">Página {{ page }} de {{ lastPage }} · {{ pageSize }} por página</span>
+          <div class="admin-pagination">
+            <button type="button" class="admin-page-btn" :disabled="page <= 1 || isLoading" @click="page--">Anterior</button>
+            <button type="button" class="admin-page-btn" :disabled="page >= lastPage || isLoading" @click="page++">Siguiente</button>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <ApprovalDetailDialog :open="detailOpen" :detail="approvalDetail" :loading="isDetailLoading" :error-message="detailErrorMessage"
+      :mutating-approval-id="mutatingApprovalId" @close="detailOpen = false"
+      @retry="selectedId !== null && fetchApprovalDetail(selectedId)" @action="openAction" />
+    <AppModal :open="action !== null" :title="action ? actionTitles[action] : ''" size="sm" @close="closeAction">
+      <p v-if="action === 'aprobar'">¿Confirmas la aprobación? La membresía quedará pendiente de activación.</p>
+      <p v-else-if="action === 'reactivar'">¿Confirmas la reactivación de esta membresía?</p>
+      <label v-if="requiresReason" class="reason-label">Motivo obligatorio
+        <textarea v-model="reason" rows="4" maxlength="500" required placeholder="Escribe el motivo" />
+      </label>
+      <p v-if="errorMessage" class="action-error" role="alert">{{ errorMessage }}</p>
+      <template #footer>
+        <button type="button" class="admin-btn admin-btn--outline" :disabled="mutatingApprovalId !== null" @click="closeAction">Cancelar</button>
+        <button type="button" class="confirm-button" :disabled="mutatingApprovalId !== null || (requiresReason && !reason.trim())" @click="submitAction">
+          {{ mutatingApprovalId !== null ? 'Procesando...' : 'Confirmar' }}
         </button>
-      </div>
-    </div>
-
-    <section class="admin-kpi-grid">
-      <div class="admin-kpi-card">
-        <div class="admin-kpi-card__top">
-          <span class="admin-kpi-card__value admin-kpi-card__value--blue">{{ pendingCount }}</span>
-          <div class="admin-kpi-card__icon admin-kpi-card__icon--blue">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
-          </div>
-        </div>
-        <span class="admin-kpi-card__label">Pendientes de revision</span>
-        <span class="admin-kpi-card__sub">Solicitudes en la cola administrativa actual.</span>
-      </div>
-
-      <div class="admin-kpi-card admin-kpi-card--accent">
-        <div class="admin-kpi-card__top">
-          <span class="admin-kpi-card__value admin-kpi-card__value--teal">{{ activeCount }}</span>
-          <div class="admin-kpi-card__icon admin-kpi-card__icon--teal">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
-          </div>
-        </div>
-        <span class="admin-kpi-card__label">Activas en la muestra</span>
-        <span class="admin-kpi-card__sub">Membresias ya habilitadas dentro de esta cola cargada.</span>
-      </div>
-
-      <div class="admin-kpi-card admin-kpi-card--danger">
-        <div class="admin-kpi-card__top">
-          <span class="admin-kpi-card__value admin-kpi-card__value--red">{{ suspendedCount }}</span>
-          <div class="admin-kpi-card__icon admin-kpi-card__icon--red">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="8" y1="8" x2="16" y2="16"/><line x1="16" y1="8" x2="8" y2="16"/></svg>
-          </div>
-        </div>
-        <span class="admin-kpi-card__label">Suspendidas en la muestra</span>
-        <span class="admin-kpi-card__sub">Casos que requieren reactivacion manual.</span>
-      </div>
-
-      <div class="admin-kpi-card admin-kpi-card--warn">
-        <div class="admin-kpi-card__top">
-          <span class="admin-kpi-card__value admin-kpi-card__value--orange">{{ pagination.total }}</span>
-          <div class="admin-kpi-card__icon admin-kpi-card__icon--orange">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>
-          </div>
-        </div>
-        <span class="admin-kpi-card__label">Total paginado</span>
-        <span class="admin-kpi-card__sub">Registros devueltos por el filtro actual.</span>
-      </div>
-    </section>
-
-    <div v-if="successMessage" class="admin-alert admin-alert--success">
-      {{ successMessage }}
-      <button class="admin-alert__close" @click="clearMessages">✕</button>
-    </div>
-
-    <div class="admin-surface-card approvals-card">
-      <div class="admin-section-header">
-        <div>
-          <h3 class="admin-section-title">Aprobaciones</h3>
-          <p class="admin-section-sub">
-            {{ filteredApprovals.length }} resultados visibles en esta pagina · {{ pagination.total }} registros totales del filtro actual.
-          </p>
-        </div>
-
-        <div class="queue-toggle" role="tablist" aria-label="Filtro de cola de aprobaciones">
-          <button
-            type="button"
-            class="queue-toggle__button"
-            :class="{ 'queue-toggle__button--active': activeFilter === 'pendientes' }"
-            @click="handleFilterChange('pendientes')"
-          >
-            Pendientes
-          </button>
-          <button
-            type="button"
-            class="queue-toggle__button"
-            :class="{ 'queue-toggle__button--active': activeFilter === 'historico' }"
-            @click="handleFilterChange('historico')"
-          >
-            Historico
-          </button>
-        </div>
-      </div>
-
-      <div class="admin-table-filters approvals-filters">
-        <div class="admin-search-box admin-search-box--wide approvals-search">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#999" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input
-            v-model="filters.search"
-            type="text"
-            placeholder="Buscar por nombre, correo, documento o patrocinador"
-            class="admin-search-input"
-          />
-        </div>
-      </div>
-
-      <ApiErrorState
-        v-if="errorMessage"
-        :message="errorMessage"
-        :retrying="isLoading"
-        @retry="loadPage(pagination.current_page)"
-      />
-
-      <ApprovalsTable
-        v-if="!errorMessage"
-        :approvals="filteredApprovals"
-        :loading="isLoading"
-        :active-filter="activeFilter"
-        @review="openDetailDialog"
-      />
-
-      <div v-if="!errorMessage" class="admin-table-footer">
-        <span class="admin-table-count">
-          Pagina {{ pagination.current_page }} de {{ pagination.last_page }} · {{ pagination.per_page }} por pagina
-        </span>
-
-        <div class="admin-pagination">
-          <button
-            class="admin-page-btn"
-            :disabled="pagination.current_page <= 1 || isLoading"
-            @click="loadPage(pagination.current_page - 1)"
-          >
-            Anterior
-          </button>
-          <button
-            class="admin-page-btn"
-            :disabled="pagination.current_page >= pagination.last_page || isLoading"
-            @click="loadPage(pagination.current_page + 1)"
-          >
-            Siguiente
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <ApprovalDetailDialog
-      :open="detailDialogOpen"
-      :detail="approvalDetail"
-      :loading="isDetailLoading"
-      :error-message="detailErrorMessage"
-      :mutating-approval-id="mutatingApprovalId"
-      @close="closeDetailDialog"
-      @retry="retryApprovalDetail"
-      @approve="handleApprove"
-      @reject="handleReject"
-      @suspend="handleSuspend"
-      @reactivate="handleReactivate"
-    />
+      </template>
+    </AppModal>
   </div>
 </template>
 
 <style scoped>
-.queue-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px;
-  border: 1px solid #dbe3ef;
-  border-radius: 10px;
-  background: #f8fafc;
-}
-
-.queue-toggle__button {
-  border: none;
-  background: transparent;
-  color: #64748b;
-  padding: 8px 12px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.queue-toggle__button--active {
-  background: white;
-  color: #145fbe;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
-}
-
-.approvals-search {
-  width: 320px;
-  max-width: 100%;
-}
-
-@media (max-width: 768px) {
-  .admin-section-header {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-}
-
-@media (max-width: 480px) {
-  .approvals-search {
-    width: 100%;
-  }
-}
+.updated { color:#64748b; font-size:12px; margin:8px 0 0; }
+.admin-kpi-card { display:flex; flex-direction:column; gap:8px; }
+.kpi-skeleton { display:block; width:64px; height:30px; border-radius:6px; background:#e2e8f0; }
+.filters { display:grid; grid-template-columns:2fr repeat(4,minmax(120px,1fr)); gap:12px; padding:16px; }
+.filters label,.reason-label { display:flex; flex-direction:column; gap:6px; color:#475569; font-size:12px; font-weight:600; }
+.filters input,.filters select,.reason-label textarea { box-sizing:border-box; width:100%; min-width:0; border:1px solid #cbd5e1; border-radius:8px; padding:9px; background:white; color:#172b40; font:inherit; }
+.reason-label textarea { resize:vertical; }
+.confirm-button { border:0; border-radius:8px; padding:9px 14px; background:#1768b8; color:white; cursor:pointer; font-weight:600; }
+.confirm-button:disabled { opacity:.6; cursor:not-allowed; }
+.action-error { color:#b91c1c; font-size:13px; }
+@media (max-width:1000px) { .filters { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:520px) { .filters { grid-template-columns:1fr; } .admin-table-footer { flex-wrap:wrap; gap:10px; } }
 </style>

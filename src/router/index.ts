@@ -2,7 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import LoginView from '../views/inicio/LoginView.vue'
 import ForgotPasswordView from '../views/inicio/ForgotPasswordView.vue'
 import ResetPasswordView from '../views/inicio/ResetPasswordView.vue'
-import DashboardView from '../views/dashboard/DashboardView.vue'
+import DashboardView from '../views/dashboard/DashboardEntryView.vue'
 import EmpresaWorkspaceView from '../views/empresas/EmpresaWorkspaceView.vue'
 import EmpresaWorkspaceViewV2 from '../views/empresas/EmpresaWorkspaceViewV2.vue'
 import EmpresasView from '../views/empresas/EmpresasView.vue'
@@ -111,6 +111,7 @@ const router = createRouter({
     },
     {
       path: '/mis-cuotas',
+      alias: '/mi-deuda',
       name: 'mis-cuotas',
       component: () => import('../views/cuotas/MisCuotasView.vue'),
       meta: { requiresAuth: true, requiresWorkspaceContext: true }

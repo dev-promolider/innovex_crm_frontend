@@ -43,6 +43,16 @@ export interface PedidosPage {
   meta?: { current_page: number; last_page: number; total: number }
 }
 
+export interface CampanaMovil {
+  id: number
+  nombre: string
+  estado: string
+  estado_vigencia: string
+  fecha_inicio: string | null
+  fecha_fin: string | null
+  motivo_no_visible: string | null
+}
+
 const BASE = '/workspace/mobile'
 
 const pendingCount = shallowRef(0)
@@ -84,6 +94,21 @@ export function useCatalogoDistribuidor() {
     return data.data.url
   }
 
+  const listarCampanas = async (): Promise<CampanaMovil[]> => {
+    const campanas: CampanaMovil[] = []
+    let page = 1
+    let lastPage = 1
+    do {
+      const { data } = await apiClient.get<{ data: { data: CampanaMovil[]; current_page: number; last_page: number } }>(
+        `${BASE}/campanas`, { headers: headers(), params: { page } },
+      )
+      campanas.push(...data.data.data)
+      lastPage = data.data.last_page
+      page++
+    } while (page <= lastPage)
+    return campanas
+  }
+
   const listarPedidos = async (estado: EstadoPedido | '', page: number): Promise<PedidosPage> => {
     const { data } = await apiClient.get<PedidosPage>(`${BASE}/pedidos-catalogo`, {
       headers: headers(),
@@ -122,6 +147,7 @@ export function useCatalogoDistribuidor() {
     pendingCount: readonly(pendingCount),
     obtenerEnlace,
     regenerarEnlace,
+    listarCampanas,
     listarPedidos,
     obtenerPedido,
     accionPedido,

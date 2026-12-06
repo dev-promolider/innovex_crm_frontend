@@ -3,7 +3,6 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import {
   AlertCircle,
   Award,
-  CalendarDays,
   ChartNoAxesCombined,
   ChevronDown,
   CircleDollarSign,
@@ -18,10 +17,12 @@ import {
 import AppShell from '@/components/layout/AppShell.vue'
 import DatePicker from '@/components/shared/DatePicker.vue'
 import { useWorkspaceCurrency } from '@/composables/useWorkspaceCurrency'
+import CatalogBreakdown from '@/features/analytics/components/CatalogBreakdown.vue'
 import { useAnalyticsApi } from '@/features/analytics/composables/useAnalyticsApi'
 import { getApiErrorMessage } from '@/utils/apiErrorMessage'
 import type {
   AnalyticsSummary,
+  CatalogBreakdown as CatalogBreakdownData,
   DistributorRankingItem,
   LeaderNetworkHealth,
   SalesByCampaign,
@@ -53,20 +54,26 @@ const panelErrors = reactive<Record<PanelName, string>>({
   leaderHealth: '',
 })
 const selectedPeriod = ref<PeriodName>('ultimos30')
+const incluirCatalogo = ref(false)
 const filters = reactive({ desde: '', hasta: '', granularidad: 'day' as 'day' | 'week' })
 const isRefreshing = ref(false)
 const mobileFiltersOpen = ref(false)
 const rangeIsInvalid = computed(() =>
   Boolean(filters.desde && filters.hasta && filters.hasta < filters.desde),
 )
-const maxPeriodAmount = computed(() => Math.max(...salesByPeriod.value.map((item) => item.monto), 1))
+const chartAmount = (item: SalesByPeriod | SalesByCampaign | DistributorRankingItem) =>
+  incluirCatalogo.value && item.combinado ? item.combinado.monto : item.monto
+const maxPeriodAmount = computed(() => Math.max(...salesByPeriod.value.map(chartAmount), 1))
 const maxDistributorAmount = computed(() =>
-  Math.max(...distributorRanking.value.map((item) => item.monto), 1),
+  Math.max(...distributorRanking.value.map(chartAmount), 1),
 )
 const totalCampaignAmount = computed(() =>
-  salesByCampaign.value.reduce((total, item) => total + item.monto, 0),
+  salesByCampaign.value.reduce((total, item) => total + chartAmount(item), 0),
 )
 const isAnyPanelLoading = computed(() => Object.values(panelLoading).some(Boolean))
+const emptyActivityMessage = computed(() => incluirCatalogo.value
+  ? 'Aún no hay actividad en este período'
+  : 'Aún no hay ventas aprobadas en este período')
 
 const toDateInputValue = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -149,7 +156,7 @@ const loadPanel = async <T,>(
     panelErrors[panel] = ''
     onSuccess(value)
   } catch (error) {
-    panelErrors[panel] = getApiErrorMessage(error)
+    panelErrors[panel] = getApiErrorMessage(error, { forbiddenMessage: 'No tienes permiso para ver las métricas' })
     onFailure()
   } finally {
     panelLoading[panel] = false
@@ -160,31 +167,35 @@ const baseFilters = () => ({
   desde: filters.desde || undefined,
   hasta: filters.hasta || undefined,
 })
+const salesFilters = () => ({
+  ...baseFilters(),
+  ...(incluirCatalogo.value ? { incluir_catalogo: 1 as const } : {}),
+})
 
 const loadSummary = () => loadPanel(
   'summary',
-  () => analyticsApi.fetchSummary(baseFilters()),
+  () => analyticsApi.fetchSummary(salesFilters()),
   (value) => { summary.value = value },
   () => { summary.value = null },
 )
 
 const loadSalesByPeriod = () => loadPanel(
   'salesByPeriod',
-  () => analyticsApi.fetchSalesByPeriod({ ...baseFilters(), granularidad: filters.granularidad }),
+  () => analyticsApi.fetchSalesByPeriod({ ...salesFilters(), granularidad: filters.granularidad }),
   (value) => { salesByPeriod.value = value },
   () => { salesByPeriod.value = [] },
 )
 
 const loadSalesByCampaign = () => loadPanel(
   'salesByCampaign',
-  () => analyticsApi.fetchSalesByCampaign(baseFilters()),
+  () => analyticsApi.fetchSalesByCampaign(salesFilters()),
   (value) => { salesByCampaign.value = value },
   () => { salesByCampaign.value = [] },
 )
 
 const loadDistributorRanking = () => loadPanel(
   'distributorRanking',
-  () => analyticsApi.fetchDistributorRanking({ ...baseFilters(), limit: 10 }),
+  () => analyticsApi.fetchDistributorRanking({ ...salesFilters(), limit: 10 }),
   (value) => { distributorRanking.value = value },
   () => { distributorRanking.value = [] },
 )
@@ -197,7 +208,7 @@ const loadLeaderHealth = () => loadPanel(
 )
 
 const loadAnalytics = async () => {
-  if (rangeIsInvalid.value || isRefreshing.value) return
+  if (rangeIsInvalid.value || isRefreshing.value || isAnyPanelLoading.value) return
 
   isRefreshing.value = true
   try {
@@ -232,6 +243,7 @@ const summaryCards = computed(() => {
       detail: 'operaciones aprobadas',
       icon: TrendingUp,
       tone: 'blue',
+      breakdown: true,
     },
     {
       title: 'Monto aprobado',
@@ -239,6 +251,7 @@ const summaryCards = computed(() => {
       detail: 'ventas aprobadas en el período',
       icon: CircleDollarSign,
       tone: 'green',
+      breakdown: true,
     },
     {
       title: 'Distribuidores activos',
@@ -255,6 +268,8 @@ const summaryCards = computed(() => {
       detail: 'monto aprobado por venta',
       icon: ReceiptText,
       tone: 'amber',
+      breakdown: true,
+      ticket: true,
     },
   ]
 })
@@ -279,6 +294,15 @@ const formatPercent = (value: number | null | undefined) =>
 
 const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`
 
+const breakdownRows = (section: string, label: string, data: CatalogBreakdownData): (string | number)[][] => {
+  if (!incluirCatalogo.value || !data.por_origen || !data.combinado) return []
+  return [
+    [section, `${label} - Ventas`, data.por_origen.venta.monto, `${data.por_origen.venta.cantidad} operaciones`],
+    [section, `${label} - Catálogo`, data.por_origen.catalogo.monto, `${data.por_origen.catalogo.cantidad} operaciones`],
+    [section, `${label} - Combinado`, data.combinado.monto, `${data.combinado.cantidad} operaciones`],
+  ]
+}
+
 const exportAnalytics = () => {
   const rows: (string | number)[][] = [
     ['Sección', 'Indicador', 'Valor', 'Detalle'],
@@ -289,7 +313,12 @@ const exportAnalytics = () => {
     ] : []),
     ...salesByPeriod.value.map((item) => ['Ventas por período', item.periodo, item.monto, `${item.ventas} ventas`]),
     ...salesByCampaign.value.map((item) => ['Ventas por campaña', item.campana_nombre, item.monto, `${item.ventas} ventas`]),
+    ...(salesByCampaign.value.length ? [['Ventas por campaña', 'Nota', '', 'Un pedido de varias campañas cuenta una vez en cada una; no sumar los conteos como total de pedidos.']] : []),
     ...distributorRanking.value.map((item) => ['Distribuidores', item.nombre || `Membresía ${item.membresia_id}`, item.monto, `${item.ventas} ventas`]),
+    ...(summary.value ? breakdownRows('Resumen', 'Actividad', summary.value) : []),
+    ...salesByPeriod.value.flatMap((item) => breakdownRows('Ventas por período', item.periodo, item)),
+    ...salesByCampaign.value.flatMap((item) => breakdownRows('Ventas por campaña', item.campana_nombre, item)),
+    ...distributorRanking.value.flatMap((item) => breakdownRows('Distribuidores', item.nombre || `Membresía ${item.membresia_id}`, item)),
     ...leaderHealth.value.map((item) => ['Salud de red', item.nombre || `Membresía ${item.membresia_id}`, item.valor_salud_red ?? '', `${item.tamano_equipo_directo} personas en equipo`]),
   ]
   const content = `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}`
@@ -316,24 +345,21 @@ onMounted(() => {
 
     <div class="page-body metrics-page">
       <header class="page-header">
-        <div class="page-heading">
+        <div>
           <h1 class="page-title">Métricas</h1>
-          <p class="period-caption">
-            <CalendarDays :size="17" aria-hidden="true" />
-            <span>Período: {{ currentRangeLabel }}</span>
-          </p>
+          <p class="page-subtitle">Período: {{ currentRangeLabel }}</p>
         </div>
         <div class="header-actions">
           <button
             class="button button--secondary"
             type="button"
-            :disabled="isRefreshing || rangeIsInvalid"
+            :disabled="isAnyPanelLoading || rangeIsInvalid"
             @click="loadAnalytics"
           >
             <RotateCcw :size="16" aria-hidden="true" />
             Actualizar
           </button>
-          <button class="button button--primary" type="button" @click="exportAnalytics">
+          <button class="button button--primary" type="button" :disabled="isAnyPanelLoading" @click="exportAnalytics">
             <Download :size="16" aria-hidden="true" />
             Exportar
           </button>
@@ -392,10 +418,20 @@ onMounted(() => {
                 <option value="week">Semana</option>
               </select>
             </div>
+            <label class="catalog-toggle">
+              <input
+                v-model="incluirCatalogo"
+                type="checkbox"
+                role="switch"
+                :disabled="isAnyPanelLoading || rangeIsInvalid"
+                @change="loadAnalytics"
+              />
+              <span>Incluir pedidos de catálogo</span>
+            </label>
             <button
               class="button button--primary apply-button"
               type="button"
-              :disabled="isRefreshing || rangeIsInvalid"
+              :disabled="isAnyPanelLoading || rangeIsInvalid"
               @click="loadAnalytics"
             >
               Aplicar análisis
@@ -405,7 +441,7 @@ onMounted(() => {
 
         <main class="analytics-content">
           <section class="metrics-kpis" aria-label="Indicadores principales">
-            <template v-if="panelLoading.summary && !summary">
+            <template v-if="panelLoading.summary">
               <div v-for="item in 4" :key="item" class="metric-card metric-card--skeleton" aria-hidden="true">
                 <span class="skeleton-icon" />
                 <span class="skeleton-line skeleton-line--short" />
@@ -427,7 +463,7 @@ onMounted(() => {
             <div v-else-if="!summary" class="state-card state-card--wide">
               <ChartNoAxesCombined :size="22" aria-hidden="true" />
               <div>
-                <strong>Aún no hay ventas en este período</strong>
+                <strong>{{ emptyActivityMessage }}</strong>
                 <span>Cuando haya actividad, aquí verás los indicadores principales.</span>
               </div>
             </div>
@@ -445,6 +481,7 @@ onMounted(() => {
               </div>
               <strong class="metric-value">{{ card.value }}</strong>
               <span class="metric-detail">{{ card.detail }}</span>
+              <CatalogBreakdown v-if="incluirCatalogo && card.breakdown && summary" :data="summary" :ticket="card.ticket" />
             </article>
           </section>
 
@@ -454,7 +491,7 @@ onMounted(() => {
                 <span class="panel-icon panel-icon--blue"><ChartNoAxesCombined :size="19" aria-hidden="true" /></span>
                 <div>
                   <h2>Ventas por período</h2>
-                  <p>Ventas aprobadas por {{ filters.granularidad === 'day' ? 'día' : 'semana' }}.</p>
+                  <p>{{ incluirCatalogo ? 'Monto combinado' : 'Ventas aprobadas' }} por {{ filters.granularidad === 'day' ? 'día' : 'semana' }}.</p>
                 </div>
               </header>
               <div v-if="panelLoading.salesByPeriod" class="panel-skeleton" aria-label="Cargando ventas por período">
@@ -469,21 +506,22 @@ onMounted(() => {
               </div>
               <div v-else-if="!salesByPeriod.length" class="panel-state">
                 <ChartNoAxesCombined :size="25" aria-hidden="true" />
-                <strong>Aún no hay ventas en este período</strong>
+                <strong>{{ emptyActivityMessage }}</strong>
                 <span>Prueba otro rango de fechas.</span>
               </div>
-              <div v-else class="period-chart" role="list" aria-label="Monto de ventas por período">
+              <div v-else class="period-chart" :class="{ 'period-chart--catalog': incluirCatalogo }" role="list" :aria-label="incluirCatalogo ? 'Monto combinado por período' : 'Monto de ventas por período'">
                 <div v-for="item in salesByPeriod" :key="item.periodo" class="period-chart__column" role="listitem">
-                  <span class="period-chart__amount">{{ formatCurrency(item.monto) }}</span>
+                  <span class="period-chart__amount">{{ formatCurrency(chartAmount(item)) }}</span>
                   <div class="period-chart__track">
                     <div
                       class="period-chart__bar"
-                      :style="{ height: `${Math.max(5, (item.monto / maxPeriodAmount) * 100)}%` }"
-                      :title="`${item.periodo}: ${formatCurrency(item.monto)}`"
+                      :style="{ height: `${Math.max(5, (chartAmount(item) / maxPeriodAmount) * 100)}%` }"
+                      :title="`${item.periodo}: ${formatCurrency(chartAmount(item))}`"
                     />
                   </div>
                   <span class="period-chart__label">{{ item.periodo }}</span>
                   <small>{{ item.ventas }} ventas</small>
+                  <CatalogBreakdown v-if="incluirCatalogo" :data="item" />
                 </div>
               </div>
             </article>
@@ -493,7 +531,7 @@ onMounted(() => {
                 <span class="panel-icon panel-icon--violet"><Megaphone :size="19" aria-hidden="true" /></span>
                 <div>
                   <h2>Ventas por campaña</h2>
-                  <p>Distribución del monto aprobado por campaña.</p>
+                  <p>{{ incluirCatalogo ? 'Distribución del monto combinado por campaña.' : 'Distribución del monto aprobado por campaña.' }}</p>
                 </div>
               </header>
               <div v-if="panelLoading.salesByCampaign" class="panel-skeleton panel-skeleton--rows" aria-label="Cargando ventas por campaña">
@@ -508,31 +546,33 @@ onMounted(() => {
               </div>
               <div v-else-if="!salesByCampaign.length" class="panel-state">
                 <Megaphone :size="25" aria-hidden="true" />
-                <strong>Aún no hay ventas en este período</strong>
-                <span>Las campañas aparecerán cuando registren ventas.</span>
+                <strong>{{ emptyActivityMessage }}</strong>
+                <span>Las campañas aparecerán cuando registren actividad.</span>
               </div>
               <div v-else class="campaign-list">
                 <div v-for="item in salesByCampaign" :key="item.campana_id ?? item.campana_nombre" class="campaign-item">
                   <div class="list-item-heading">
                     <strong>{{ item.campana_nombre }}</strong>
-                    <span>{{ Math.round(campaignShare(item.monto)) }}%</span>
+                    <span>{{ Math.round(campaignShare(chartAmount(item))) }}%</span>
                   </div>
                   <div
                     class="progress-track"
                     role="progressbar"
                     :aria-label="`Participación de ${item.campana_nombre}`"
-                    :aria-valuenow="Math.round(campaignShare(item.monto))"
+                    :aria-valuenow="Math.round(campaignShare(chartAmount(item)))"
                     aria-valuemin="0"
                     aria-valuemax="100"
                   >
-                    <div class="progress-fill progress-fill--violet" :style="{ width: `${campaignShare(item.monto)}%` }" />
+                    <div class="progress-fill progress-fill--violet" :style="{ width: `${campaignShare(chartAmount(item))}%` }" />
                   </div>
                   <div class="list-item-foot">
                     <span>{{ item.ventas }} ventas · ticket {{ formatCurrency(item.ticket_promedio) }}</span>
-                    <strong>{{ formatCurrency(item.monto) }}</strong>
+                    <strong>{{ incluirCatalogo ? 'Ventas: ' : '' }}{{ formatCurrency(item.monto) }}</strong>
                   </div>
+                  <CatalogBreakdown v-if="incluirCatalogo" :data="item" />
                 </div>
               </div>
+              <p class="campaign-footnote">Un pedido de varias campañas cuenta una vez en cada una; los conteos por campaña no deben sumarse como total de pedidos.</p>
             </article>
 
             <article class="metrics-panel">
@@ -540,7 +580,7 @@ onMounted(() => {
                 <span class="panel-icon panel-icon--green"><Award :size="19" aria-hidden="true" /></span>
                 <div>
                   <h2>Top distribuidores</h2>
-                  <p>Ranking por monto aprobado.</p>
+                  <p>{{ incluirCatalogo ? 'Ranking por monto combinado.' : 'Ranking por monto aprobado.' }}</p>
                 </div>
               </header>
               <div v-if="panelLoading.distributorRanking" class="panel-skeleton panel-skeleton--rows" aria-label="Cargando distribuidores">
@@ -555,8 +595,8 @@ onMounted(() => {
               </div>
               <div v-else-if="!distributorRanking.length" class="panel-state">
                 <UsersRound :size="25" aria-hidden="true" />
-                <strong>Aún no hay ventas en este período</strong>
-                <span>El ranking aparecerá con las primeras ventas aprobadas.</span>
+                <strong>{{ emptyActivityMessage }}</strong>
+                <span>El ranking aparecerá cuando haya actividad.</span>
               </div>
               <ol v-else class="distributor-list">
                 <li v-for="(item, index) in distributorRanking" :key="item.membresia_id" class="distributor-item">
@@ -565,19 +605,20 @@ onMounted(() => {
                   <div class="distributor-detail">
                     <div class="list-item-heading">
                       <strong>{{ item.nombre || `Membresía ${item.membresia_id}` }}</strong>
-                      <strong>{{ formatCurrency(item.monto) }}</strong>
+                      <strong>{{ incluirCatalogo ? 'Ventas: ' : '' }}{{ formatCurrency(item.monto) }}</strong>
                     </div>
                     <div
                       class="progress-track"
                       role="progressbar"
                       :aria-label="`Monto de ${item.nombre || `Membresía ${item.membresia_id}`}`"
-                      :aria-valuenow="Math.round((item.monto / maxDistributorAmount) * 100)"
+                      :aria-valuenow="Math.round((chartAmount(item) / maxDistributorAmount) * 100)"
                       aria-valuemin="0"
                       aria-valuemax="100"
                     >
-                      <div class="progress-fill progress-fill--green" :style="{ width: `${Math.max(3, (item.monto / maxDistributorAmount) * 100)}%` }" />
+                      <div class="progress-fill progress-fill--green" :style="{ width: `${Math.max(3, (chartAmount(item) / maxDistributorAmount) * 100)}%` }" />
                     </div>
                     <span class="distributor-sales">{{ item.ventas }} ventas aprobadas</span>
+                    <CatalogBreakdown v-if="incluirCatalogo" :data="item" />
                   </div>
                 </li>
               </ol>
@@ -603,7 +644,7 @@ onMounted(() => {
               </div>
               <div v-else-if="!leaderHealth.length" class="panel-state">
                 <Network :size="25" aria-hidden="true" />
-                <strong>Aún no hay ventas en este período</strong>
+                <strong>Aún no hay evaluaciones de red disponibles</strong>
                 <span>Las evaluaciones de red aparecerán cuando estén disponibles.</span>
               </div>
               <div v-else class="table-wrap">
@@ -641,16 +682,16 @@ onMounted(() => {
 
 <style scoped>
 .metrics-page {
+  width: 100%;
+  padding: 24px 24px 168px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 16px;
   color: #172033;
 }
 
 .page-header,
 .header-actions,
-.page-heading,
-.period-caption,
 .analytics-layout,
 .metrics-kpis,
 .metrics-grid,
@@ -666,33 +707,26 @@ onMounted(() => {
 .page-header {
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
+  flex-wrap: wrap;
+  gap: 16px;
 }
 
-.page-heading,
 .filters-content,
 .metrics-panel {
   flex-direction: column;
 }
 
-.page-heading {
-  gap: 8px;
-}
-
 .page-title {
-  margin: 0;
-  color: #111827;
-  font-size: 30px;
-  font-weight: 800;
-  letter-spacing: -0.03em;
+  margin: 0 0 2px;
+  color: #1a1a1a;
+  font-size: 22px;
+  font-weight: 700;
 }
 
-.period-caption {
-  align-items: center;
-  gap: 8px;
+.page-subtitle {
   margin: 0;
   color: #64748b;
-  font-size: 14px;
+  font-size: 12px;
 }
 
 .header-actions {
@@ -816,6 +850,53 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.catalog-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.catalog-toggle input {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  flex: 0 0 38px;
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  background: #cbd5e1;
+  cursor: pointer;
+}
+
+.catalog-toggle input::before {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  content: '';
+  transition: transform 150ms ease;
+}
+
+.catalog-toggle input:checked {
+  background: #1d4ed8;
+}
+
+.catalog-toggle input:checked::before {
+  transform: translateX(16px);
+}
+
+.catalog-toggle input:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
 .custom-range :deep(.date-picker) {
@@ -1018,6 +1099,11 @@ onMounted(() => {
   text-align: center;
 }
 
+.period-chart--catalog .period-chart__column {
+  min-width: 130px;
+  flex-basis: 130px;
+}
+
 .period-chart__amount {
   max-width: 100%;
   overflow: hidden;
@@ -1062,6 +1148,12 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+.campaign-footnote {
+  color: #718096;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .campaign-item {
@@ -1386,28 +1478,20 @@ onMounted(() => {
   }
 }
 
+@media (max-width: 768px) {
+  .metrics-page {
+    padding: 16px 16px 168px;
+  }
+
+  .page-title {
+    font-size: 18px;
+  }
+}
+
 @media (max-width: 760px) {
   .metrics-page,
   .analytics-content {
     gap: 16px;
-  }
-
-  .page-header {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 16px;
-  }
-
-  .header-actions {
-    width: 100%;
-  }
-
-  .header-actions .button {
-    flex: 1;
-  }
-
-  .page-title {
-    font-size: 26px;
   }
 
   .metrics-grid {
@@ -1439,6 +1523,22 @@ onMounted(() => {
   .retry-button {
     flex-shrink: 0;
   }
+}
+
+@media (max-width: 480px) {
+  .page-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .header-actions {
+    width: 100%;
+  }
+
+  .header-actions .button {
+    flex: 1;
+  }
+
 }
 
 @media (max-width: 420px) {

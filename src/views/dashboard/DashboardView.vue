@@ -17,6 +17,10 @@
             <p class="page-subtitle">Resumen operativo real — {{ fechaHoy }}</p>
           </div>
           <div class="page-actions">
+            <label class="catalog-inclusion-toggle">
+              <input v-model="incluirCatalogo" type="checkbox" @change="actualizar" />
+              <span>Incluir pedidos de catálogo</span>
+            </label>
             <button class="btn-outline" @click="actualizar" :disabled="cargando">
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" :class="{ 'spin': cargando }"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-4.5"/></svg>
               {{ cargando ? 'Actualizando...' : 'Actualizar' }}
@@ -34,6 +38,11 @@
             <div class="kpi-info">
               <span class="kpi-label">Monto en cola de validación</span>
               <span class="kpi-value">{{ formatCurrency(ventasValidadas) }}</span>
+              <div v-if="incluirCatalogo && ventasPorOrigen" class="kpi-origin-breakdown" aria-label="Desglose del monto por origen">
+                <span v-if="ventasCombinadas">Combinado: {{ formatCurrency(ventasCombinadas.monto ?? 0) }}</span>
+                <span v-if="ventasPorOrigen.venta">Venta: {{ formatCurrency(ventasPorOrigen.venta.monto ?? 0) }}</span>
+                <span v-if="ventasPorOrigen.catalogo">Catálogo: {{ formatCurrency(ventasPorOrigen.catalogo.monto ?? 0) }}</span>
+              </div>
             </div>
             <div class="kpi-icon"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></div>
           </div>
@@ -41,6 +50,11 @@
             <div class="kpi-info">
               <span class="kpi-label">Ventas Pendientes Validación</span>
               <span class="kpi-value">{{ ventasPendientes }} <small>ventas</small></span>
+              <div v-if="incluirCatalogo && ventasPorOrigen" class="kpi-origin-breakdown" aria-label="Desglose de ventas pendientes por origen">
+                <span v-if="ventasCombinadas">Combinado: {{ ventasCombinadas.cantidad ?? 0 }}</span>
+                <span v-if="ventasPorOrigen.venta">Venta: {{ ventasPorOrigen.venta.cantidad ?? 0 }}</span>
+                <span v-if="ventasPorOrigen.catalogo">Catálogo: {{ ventasPorOrigen.catalogo.cantidad ?? 0 }}</span>
+              </div>
             </div>
             <div class="kpi-icon"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
           </div>
@@ -59,6 +73,47 @@
             <div class="kpi-icon"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
           </div>
         </div>
+
+        <section v-if="incluirCatalogo" class="catalog-analytics-section" aria-live="polite">
+          <div class="catalog-analytics-heading">
+            <h2>Desglose con pedidos de catálogo</h2>
+            <p>Las cifras actuales de las tarjetas principales siguen representando ventas.</p>
+          </div>
+          <div v-if="cargando" class="catalog-analytics-loading">Cargando desglose por origen...</div>
+          <div v-else class="catalog-analytics-groups">
+            <article class="catalog-analytics-card">
+              <h3>Ventas por período</h3>
+              <p v-if="periodoCatalogo.length === 0" class="catalog-analytics-empty">Sin datos para mostrar.</p>
+              <div v-for="(item, index) in periodoCatalogo" :key="`period-${index}`" class="catalog-analytics-row">
+                <strong>Período {{ index + 1 }}</strong>
+                <span>Combinado: {{ item.combinado.cantidad }} · {{ formatCurrency(item.combinado.monto) }}</span>
+                <small>Venta: {{ item.por_origen.venta.cantidad }} · {{ formatCurrency(item.por_origen.venta.monto) }}</small>
+                <small>Catálogo: {{ item.por_origen.catalogo.cantidad }} · {{ formatCurrency(item.por_origen.catalogo.monto) }}</small>
+              </div>
+            </article>
+            <article class="catalog-analytics-card">
+              <h3>Ventas por campaña</h3>
+              <p v-if="campanasCatalogo.length === 0" class="catalog-analytics-empty">Sin datos para mostrar.</p>
+              <div v-for="(item, index) in campanasCatalogo" :key="`campaign-${index}`" class="catalog-analytics-row">
+                <strong>Campaña {{ index + 1 }}</strong>
+                <span>Combinado: {{ item.combinado.cantidad }} · {{ formatCurrency(item.combinado.monto) }}</span>
+                <small>Venta: {{ item.por_origen.venta.cantidad }} · {{ formatCurrency(item.por_origen.venta.monto) }}</small>
+                <small>Catálogo: {{ item.por_origen.catalogo.cantidad }} · {{ formatCurrency(item.por_origen.catalogo.monto) }}</small>
+              </div>
+              <small class="catalog-analytics-footnote">Un pedido multicampaña se cuenta una vez en cada campaña; no sumes los conteos de campañas como total.</small>
+            </article>
+            <article class="catalog-analytics-card">
+              <h3>Distribuidores</h3>
+              <p v-if="distribuidoresCatalogo.length === 0" class="catalog-analytics-empty">Sin datos para mostrar.</p>
+              <div v-for="(item, index) in distribuidoresCatalogo" :key="`distributor-${index}`" class="catalog-analytics-row">
+                <strong>Distribuidor {{ index + 1 }}</strong>
+                <span>Combinado: {{ item.combinado.cantidad }} · {{ formatCurrency(item.combinado.monto) }}</span>
+                <small>Venta: {{ item.por_origen.venta.cantidad }} · {{ formatCurrency(item.por_origen.venta.monto) }}</small>
+                <small>Catálogo: {{ item.por_origen.catalogo.cantidad }} · {{ formatCurrency(item.por_origen.catalogo.monto) }}</small>
+              </div>
+            </article>
+          </div>
+        </section>
 
         <!-- Charts -->
         <div class="charts-row">
@@ -230,14 +285,37 @@ const { ensureCurrencyLoaded, formatCurrency } = useWorkspaceCurrency()
 
 const hdrs = () => authHeaders()
 
+interface OriginMetrics {
+  cantidad: number
+  monto: number
+}
+
+interface OriginBreakdown {
+  venta: OriginMetrics
+  catalogo: OriginMetrics
+}
+
+interface CombinedMetrics extends OriginMetrics {}
+
+interface CatalogAnalyticsEntry {
+  por_origen: OriginBreakdown
+  combinado: CombinedMetrics
+}
+
 // ── KPI State ──
 const cargando        = ref(false)
 const cargandoTabla   = ref(false)
 const errorMsg        = ref('')
+const incluirCatalogo = ref(false)
 const ventasValidadas = ref(0)
 const ventasPendientes = ref(0)
 const deudaTotal      = ref(0)
 const lideresActivos  = ref(0)
+const ventasPorOrigen = ref<OriginBreakdown | null>(null)
+const ventasCombinadas = ref<CombinedMetrics | null>(null)
+const periodoCatalogo = ref<CatalogAnalyticsEntry[]>([])
+const campanasCatalogo = ref<CatalogAnalyticsEntry[]>([])
+const distribuidoresCatalogo = ref<CatalogAnalyticsEntry[]>([])
 
 // ── Tabla state ──
 const tableData       = ref<any[]>([])
@@ -284,8 +362,9 @@ const limpiarFiltros = () => {
 // ── API ──
 const cargarKPIs = async () => {
   try {
-    const res = await fetch(`${API_BASE}/workspace/admin/analytics/resumen`, { headers: hdrs() })
-    if (!res.ok) return
+    const includeParam = incluirCatalogo.value ? '?incluir_catalogo=1' : ''
+    const res = await fetch(`${API_BASE}/workspace/admin/analytics/resumen${includeParam}`, { headers: hdrs() })
+    if (!res.ok) throw new Error('No se pudo cargar el resumen del dashboard.')
     const json = await res.json()
     if (json.status !== 'success') return
 
@@ -293,7 +372,34 @@ const cargarKPIs = async () => {
     ventasValidadas.value = Number(json.data?.ventas?.pendientes_monto ?? 0)
     lideresActivos.value = Number(json.data?.distribuidores?.activos ?? 0)
     deudaTotal.value = Number(json.data?.finanzas?.deuda_activa_monto ?? 0)
-  } catch { /* silencioso */ }
+    ventasPorOrigen.value = incluirCatalogo.value ? json.data?.ventas?.por_origen ?? null : null
+    ventasCombinadas.value = incluirCatalogo.value ? json.data?.ventas?.combinado ?? null : null
+
+    if (incluirCatalogo.value) {
+      const [periodos, campanas, distribuidores] = await Promise.all([
+        cargarDesgloseEndpoint('/workspace/admin/analytics/ventas-por-periodo'),
+        cargarDesgloseEndpoint('/workspace/admin/analytics/ventas-por-campana'),
+        cargarDesgloseEndpoint('/workspace/admin/distribuidores'),
+      ])
+      periodoCatalogo.value = periodos
+      campanasCatalogo.value = campanas
+      distribuidoresCatalogo.value = distribuidores
+    } else {
+      periodoCatalogo.value = []
+      campanasCatalogo.value = []
+      distribuidoresCatalogo.value = []
+    }
+  } catch (error) {
+    errorMsg.value = error instanceof Error ? error.message : 'No se pudo cargar el desglose por origen.'
+  }
+}
+
+const cargarDesgloseEndpoint = async (path: string): Promise<CatalogAnalyticsEntry[]> => {
+  const res = await fetch(`${API_BASE}${path}?incluir_catalogo=1`, { headers: hdrs() })
+  if (!res.ok) throw new Error('No se pudo cargar el desglose por origen del dashboard.')
+  const json = await res.json()
+  if (Array.isArray(json.data)) return json.data
+  return Array.isArray(json.data?.data) ? json.data.data : []
 }
 
 const cargarTabla = async () => {
@@ -386,7 +492,9 @@ onMounted(() => {
 .page-header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px; }
 .page-title { font-size:22px; font-weight:700; color:#1a1a1a; margin:0 0 2px; }
 .page-subtitle { font-size:12px; color:#64748b; margin:0; }
-.page-actions { display:flex; gap:8px; }
+.page-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.catalog-inclusion-toggle { display:inline-flex; align-items:center; gap:8px; min-height:34px; padding:0 10px; border:1px solid #dbe4f0; border-radius:8px; background:#fff; color:#334155; font-size:12px; font-weight:600; cursor:pointer; }
+.catalog-inclusion-toggle input { accent-color:#1d4ed8; }
 .btn-outline { display:flex; align-items:center; gap:5px; padding:7px 14px; border:1.5px solid #ddd; border-radius:8px; background:white; font-size:12px; font-weight:600; color:#555; cursor:pointer; white-space:nowrap; }
 .btn-outline:hover { border-color:#4ab8f5; color:#4ab8f5; }
 .btn-outline:disabled { opacity:0.5; cursor:not-allowed; }
@@ -402,6 +510,18 @@ onMounted(() => {
 .kpi-green { --kpi-accent:#15803d; --kpi-icon-background:#f0fdf4; }
 .kpi-neutral { --kpi-accent:#64748b; --kpi-icon-background:#f1f5f9; }
 .kpi-info { min-width:0; }
+.kpi-origin-breakdown { display:flex; flex-wrap:wrap; gap:4px 10px; margin-top:7px; color:#64748b; font-size:11px; line-height:1.4; }
+.catalog-analytics-section { padding:20px; border:1px solid #dbe4f0; border-radius:16px; background:#fff; box-shadow:0 2px 8px rgba(15,23,42,0.05); }
+.catalog-analytics-heading { margin-bottom:14px; }
+.catalog-analytics-heading h2 { margin:0 0 4px; color:#172b40; font-size:16px; }
+.catalog-analytics-heading p, .catalog-analytics-empty { margin:0; color:#64748b; font-size:12px; line-height:1.5; }
+.catalog-analytics-loading { padding:24px; color:#526579; text-align:center; font-size:13px; }
+.catalog-analytics-groups { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.catalog-analytics-card { min-width:0; padding:14px; border:1px solid #e5edf6; border-radius:12px; background:#fbfdff; }
+.catalog-analytics-card h3 { margin:0 0 10px; color:#172b40; font-size:13px; }
+.catalog-analytics-row { display:flex; flex-direction:column; gap:4px; padding:10px 0; border-top:1px solid #e5edf6; color:#526579; font-size:11px; }
+.catalog-analytics-row strong { color:#172b40; font-size:12px; }
+.catalog-analytics-footnote { display:block; margin-top:10px; color:#7c2d12; font-size:11px; line-height:1.5; }
 .kpi-label { display:block; margin-bottom:8px; color:#526579; font-size:11px; line-height:1.4; }
 .kpi-value { display:block; color:#142337; font-size:30px; font-weight:700; line-height:1.15; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .kpi-value small { color:#526579; font-size:13px; font-weight:600; }
@@ -477,7 +597,7 @@ onMounted(() => {
     transition-duration:0.01ms !important;
   }
 }
-@media (max-width:1100px) { .kpi-grid { grid-template-columns:repeat(2,1fr); } .charts-row { grid-template-columns:1fr; } .insight-grid { grid-template-columns:1fr; } .filtros-grid { grid-template-columns:repeat(2,1fr); } }
+@media (max-width:1100px) { .kpi-grid { grid-template-columns:repeat(2,1fr); } .charts-row { grid-template-columns:1fr; } .insight-grid { grid-template-columns:1fr; } .filtros-grid { grid-template-columns:repeat(2,1fr); } .catalog-analytics-groups { grid-template-columns:1fr; } }
 @media (max-width:768px) { .sidebar { transform:translateX(-100%); } .sidebar.sidebar-open { transform:translateX(0); box-shadow:4px 0 24px rgba(0,0,0,0.5); } .main-content { margin-left:0; width:100%; } .menu-btn { display:flex; } .user-details { display:none; } .breadcrumb { display:none; } .page-body { padding:16px 16px 168px; gap:16px; } .page-title { font-size:18px; } .kpi-grid { grid-template-columns:1fr 1fr; gap:16px; } .kpi-card { padding:16px; } .kpi-value { font-size:28px; } .chart-card, .table-card { padding:16px; } :deep(.app-topbar) { min-height:64px; padding:12px; } }
 @media (max-width:480px) { .kpi-grid { grid-template-columns:1fr; } .topbar-center { display:none; } .page-header { flex-direction:column; align-items:flex-start; } .page-actions { width:100%; flex-wrap:wrap; } .filtros-grid { grid-template-columns:1fr; } }
 </style>
