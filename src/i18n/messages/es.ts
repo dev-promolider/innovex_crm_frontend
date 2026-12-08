@@ -70,7 +70,7 @@ const es = {
     pointsInvalid: 'El valor debe ser un número entero igual o mayor que cero.',
     activeLabel: 'Regla activa',
     activeHelp: 'Activa o desactiva la asignación global de estos puntos.',
-    helpText: 'Se otorgan una sola vez, cuando el referido hace su primer pago o su primera venta aprobada.',
+    helpText: 'Se otorgan una sola vez, cuando la persona descarga la app y se registra con tu código.',
     loading: 'Cargando configuración de puntos...',
     loadError: 'No se pudo cargar la configuración de puntos.',
     save: 'Guardar configuración',
