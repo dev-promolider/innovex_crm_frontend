@@ -10,26 +10,48 @@ import { formatDateTime } from '@/utils/formatters'
 interface ComisionItem {
   id: number
   estado: string
+  origen: 'venta' | 'catalogo'
+  referencia: { tipo: string; id: number }
   nivel_cascada: number
   porcentaje_aplicado: number
   monto_base_calculo: number
   monto_comision: number
   created_at: string | null
   liberada_at: string | null
+  pedido_catalogo: {
+    id: number
+    codigo?: string | null
+    estado_liberacion: string | null
+    items: Array<{
+      id: number
+      kit_id: number
+      nombre: string | null
+      campana_id: number | null
+      cantidad: number
+      precio_referencial: string
+      importe: string
+    }>
+    base: number
+    capital_cubierto: number
+    para_revision: boolean
+    motivo_revision: string | null
+    estado_comisiones: string
+    comisiones_por_estado: Record<string, unknown> | unknown[]
+  } | null
   beneficiario: {
     membresia_id: number | null
     nombre: string
     email: string | null
     rango: string | null
   }
-  venta: {
+  venta?: {
     id: number | null
     estado: string | null
     monto_total_venta: number
     capturado_at: string | null
     campana: string | null
     kit: string | null
-  }
+  } | null
 }
 
 interface Pagination<T> {
@@ -75,6 +97,7 @@ const topBeneficiaries = shallowRef<ComisionesResponse['data']['totales_por_bene
 const pagination = reactive({ current_page: 1, last_page: 1, total: 0 })
 const filters = reactive({
   estado: 'todos',
+  origen: 'todos',
   desde: '',
   hasta: '',
   membresia_id: '',
@@ -85,6 +108,18 @@ const { ensureCurrencyLoaded, formatCurrency: formatMoney } = useWorkspaceCurren
 
 const formatDate = (value: string | null | undefined) =>
   formatDateTime(value)
+
+const commissionOrigin = (commission: ComisionItem): 'venta' | 'catalogo' => commission.origen
+
+const originLabel = (commission: ComisionItem) =>
+  commissionOrigin(commission) === 'catalogo' ? 'Catálogo' : 'Venta'
+
+const commissionStateLabel = (state: string) => ({
+  pendiente: 'Pendiente',
+  pendiente_liberacion: 'Pendiente',
+  liberada: 'Liberada',
+  para_revision: 'Para revisión',
+}[state] ?? state.replace(/_/g, ' '))
 
 const updateDateFrom = (value: string) => {
   filters.desde = value
@@ -152,6 +187,7 @@ const loadCommissions = async (page = 1) => {
       params: {
         page,
         estado: filters.estado && filters.estado !== 'todos' ? filters.estado : undefined,
+        origen: filters.origen,
         desde: filters.desde || undefined,
         hasta: filters.hasta || undefined,
         membresia_id: filters.membresia_id || undefined,
@@ -191,6 +227,14 @@ onMounted(() => {
     </div>
 
     <div class="commission-filters">
+      <label class="commission-filter-field">
+        <span>Origen</span>
+        <select v-model="filters.origen" class="admin-select-filter" @change="loadCommissions(1)">
+          <option value="todos">Todos los orígenes</option>
+          <option value="venta">Venta</option>
+          <option value="catalogo">Catálogo</option>
+        </select>
+      </label>
       <select v-model="filters.estado" class="admin-select-filter" @change="loadCommissions(1)">
         <option value="todos">Todos los estados</option>
         <option value="pendiente_liberacion">Pendiente liberación</option>
@@ -251,32 +295,61 @@ onMounted(() => {
         <table class="admin-data-table">
           <thead>
             <tr>
+              <th>Origen</th>
               <th>Beneficiario</th>
-              <th>Venta</th>
+              <th>Venta / pedido</th>
               <th>Campaña</th>
               <th>Estado</th>
               <th>Monto</th>
               <th>Fecha</th>
             </tr>
           </thead>
-          <tbody>
-            <tr v-if="isLoading">
-              <td colspan="6" class="admin-empty-state">Cargando comisiones...</td>
-            </tr>
-            <tr v-else-if="comisiones.length === 0">
-              <td colspan="6" class="admin-empty-state">Sin comisiones para estos filtros.</td>
-            </tr>
-            <tr v-for="comision in comisiones" :key="comision.id">
-              <td>
-                <strong>{{ comision.beneficiario.nombre || 'Sin beneficiario' }}</strong>
-                <small>{{ comision.beneficiario.rango || 'Sin rango' }}</small>
-              </td>
-              <td>#{{ comision.venta.id }} · {{ formatMoney(comision.venta.monto_total_venta) }}</td>
-              <td>{{ comision.venta.campana || 'Sin campaña' }}</td>
-              <td><span class="commission-badge">{{ comision.estado }}</span></td>
-              <td>{{ formatMoney(comision.monto_comision) }}</td>
-              <td>{{ formatDate(comision.created_at) }}</td>
-            </tr>
+          <tbody :aria-busy="isLoading">
+            <template v-if="isLoading">
+              <tr v-for="row in 3" :key="`skeleton-${row}`" class="commission-skeleton-row">
+                <td v-for="column in 7" :key="column"><span class="commission-skeleton" /></td>
+              </tr>
+            </template>
+            <template v-else>
+              <tr v-if="comisiones.length === 0">
+                <td colspan="7" class="admin-empty-state">Sin comisiones para estos filtros.</td>
+              </tr>
+              <tr v-for="comision in comisiones" :key="comision.id">
+                <td>
+                  <span class="commission-origin-badge" :class="`commission-origin-badge--${commissionOrigin(comision)}`">
+                    {{ originLabel(comision) }}
+                  </span>
+                </td>
+                <td>
+                  <strong>{{ comision.beneficiario.nombre || 'Sin beneficiario' }}</strong>
+                  <small>{{ comision.beneficiario.rango || 'Sin rango' }}</small>
+                </td>
+                <td>
+                  <template v-if="comision.origen === 'catalogo'">
+                    <strong>{{ comision.pedido_catalogo?.codigo ?? 'Pedido de catálogo' }}</strong>
+                    <small>Base del pedido: {{ formatMoney(comision.pedido_catalogo?.base ?? 0) }}</small>
+                    <small>
+                      Capital cubierto:
+                      {{ comision.pedido_catalogo ? formatMoney(comision.pedido_catalogo.capital_cubierto) : '—' }}
+                    </small>
+                    <small v-if="comision.pedido_catalogo?.estado_liberacion">
+                      Liberación: {{ commissionStateLabel(comision.pedido_catalogo.estado_liberacion) }}
+                    </small>
+                    <span v-if="comision.pedido_catalogo?.para_revision" class="commission-review-badge">Para revisión</span>
+                    <small v-if="comision.pedido_catalogo?.para_revision && comision.pedido_catalogo.motivo_revision">
+                      {{ comision.pedido_catalogo.motivo_revision }}
+                    </small>
+                  </template>
+                  <template v-else>
+                    #{{ comision.venta?.id ?? '—' }} · {{ formatMoney(comision.venta?.monto_total_venta ?? 0) }}
+                  </template>
+                </td>
+                <td>{{ comision.venta?.campana || (commissionOrigin(comision) === 'catalogo' ? 'Catálogo' : 'Sin campaña') }}</td>
+                <td><span class="commission-badge">{{ commissionStateLabel(comision.estado) }}</span></td>
+                <td>{{ formatMoney(comision.monto_comision) }}</td>
+                <td>{{ formatDate(comision.created_at) }}</td>
+              </tr>
+            </template>
           </tbody>
         </table>
 
@@ -413,6 +486,54 @@ onMounted(() => {
   color: #1d4ed8;
   font-size: 11px;
   font-weight: 700;
+}
+
+.commission-origin-badge {
+  display: inline-flex;
+  padding: 5px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.commission-origin-badge--venta {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.commission-origin-badge--catalogo {
+  background: #f3e8ff;
+  color: #7e22ce;
+}
+
+.commission-review-badge {
+  display: inline-flex;
+  margin-top: 5px;
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: #ffedd5;
+  color: #9a3412;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.commission-skeleton-row td {
+  padding: 12px 8px;
+}
+
+.commission-skeleton {
+  display: block;
+  width: min(100%, 120px);
+  height: 12px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #edf2f7 25%, #f8fafc 50%, #edf2f7 75%);
+  background-size: 200% 100%;
+  animation: commission-skeleton-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes commission-skeleton-pulse {
+  to { background-position: -200% 0; }
 }
 
 @media (max-width: 980px) {

@@ -26,6 +26,11 @@
           <button @click="successMsg = ''" class="alert-close">✕</button>
         </div>
 
+        <div v-if="campaignWarnings.length" class="alert-warning" role="status">
+          <div><div v-for="warning in campaignWarnings" :key="warning">{{ warning }}</div></div>
+          <button @click="campaignWarnings = []" class="alert-close" aria-label="Cerrar advertencias">✕</button>
+        </div>
+
         <div class="page-header">
           <div>
             <h1 class="page-title">Campañas y Kits</h1>
@@ -72,7 +77,7 @@
               />
             </div>
             <div class="filter-section resumen-box">
-              <h4 class="resumen-title">Resumen</h4>
+              <h4 class="filter-label resumen-title">Resumen</h4>
               <div class="resumen-row"><span>Total campañas</span><span class="resumen-val">{{ meta.total ?? campanas.length }}</span></div>
               <div class="resumen-row"><span>Activas</span><span class="resumen-val">{{ contarEstado('activa') }}</span></div>
               <div class="resumen-row"><span>Kits definidos</span><span class="resumen-val">{{ totalKitsDefinidos }}</span></div>
@@ -103,7 +108,8 @@
             </div>
 
             <div v-else-if="campanasFiltradas.length === 0" class="campaign-empty-state">
-              No se encontraron campañas.
+              <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 11l18-8v18L3 13z"/><path d="M11 17v4"/></svg>
+              <p>No se encontraron campañas.</p>
             </div>
 
             <div v-else class="campaign-card-list">
@@ -133,14 +139,18 @@
                       </span>
                     </span>
                     <span class="campaign-card-copy">
-                      <span class="campaign-card-title">{{ c.nombre }}</span>
-                      <span class="campaign-card-meta">
-                        <span class="badge" :class="'estado-' + c.estado">{{ c.estado }}</span>
-                        <span>{{ formatFecha(c.fecha_inicio) }} — {{ formatFecha(c.fecha_fin) }}</span>
-                        <span>{{ kitsMeta[c.id]?.total ?? '—' }} kits</span>
+                      <span class="campaign-card-title-row">
+                        <span class="campaign-card-title">{{ c.nombre }}</span>
+                        <span class="badge" :class="'estado-' + (c.estado_vigencia || c.estado)">{{ estadoCampanaLabel(c) }}</span>
                       </span>
+                      <span class="campaign-card-meta">Vigencia: {{ vigenciaTexto(c) }}</span>
+                      <span v-if="c.visible_en_catalogo === false && c.motivo_no_visible" class="campaign-card-meta">{{ c.motivo_no_visible }}</span>
                     </span>
-                    <span class="campaign-card-chevron" aria-hidden="true">{{ campanaExpandidaId === c.id ? '−' : '+' }}</span>
+                    <span class="campaign-card-chips">
+                      <span v-if="totalKitsCampana(c) !== null" class="chip">{{ kitsChipLabel(totalKitsCampana(c)!) }}</span>
+                      <span v-if="ventasValidadasCampana(c) !== null" class="chip chip-success">{{ ventasChipLabel(ventasValidadasCampana(c)!) }}</span>
+                    </span>
+                    <svg class="campaign-card-chevron" :class="{ open: campanaExpandidaId === c.id }" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                   </button>
                   <div class="campaign-card-actions">
                     <button type="button" class="btn-action" @click="abrirModalCampana(c)">Editar</button>
@@ -167,9 +177,10 @@
                     <p>{{ erroresCatalogo[c.id] || 'No se pudo cargar el catálogo de esta campaña.' }}</p>
                     <button type="button" class="btn-outline" @click="cargarCatalogoCampana(c.id)">Reintentar</button>
                   </div>
-                  <p v-else-if="!(catalogosKits[c.id]?.length)" class="campaign-catalog-empty">
-                    Esta campaña aún no tiene kits
-                  </p>
+                  <div v-else-if="!(catalogosKits[c.id]?.length)" class="campaign-catalog-empty">
+                    <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>
+                    <p>Esta campaña aún no tiene kits</p>
+                  </div>
                   <div v-else class="kit-catalog-grid">
                     <article v-for="kit in catalogosKits[c.id]" :key="kit.id" class="kit-catalog-card">
                       <button type="button" class="kit-catalog-open" @click="verDetalleKit(kit)">
@@ -190,10 +201,16 @@
                           </span>
                         </span>
                         <span class="kit-catalog-title">{{ kit.nombre }}</span>
+                        <span class="kit-catalog-price">{{ formatCurrency(kit.precio_unitario ?? 0) }}</span>
+                      </button>
+                      <div class="kit-catalog-meta">
                         <span class="badge" :class="kit.activo ? 'estado-activa' : 'estado-borrador'">
                           {{ kit.activo ? 'Activo' : 'Inactivo' }}
                         </span>
-                      </button>
+                        <span v-if="stockKitDisponible(kit) !== null" class="kit-stock" :class="stockKitDisponible(kit)! > 0 ? 'stock-ok' : 'stock-agotado'">
+                          Stock: {{ stockKitDisponible(kit) }}
+                        </span>
+                      </div>
                       <ul v-if="productosKitCatalogo(kit).length" class="kit-product-list">
                         <li v-for="(producto, index) in productosKitCatalogo(kit)" :key="`${kit.id}-${index}`">
                           <span class="kit-product-image">
@@ -210,8 +227,12 @@
                             <strong>{{ producto.nombre }}</strong>
                             <small>{{ producto.descripcion || 'Sin descripción' }}</small>
                           </span>
+                          <span v-if="producto.cantidad !== undefined" class="kit-product-qty">×{{ cantidadProducto(producto) }}</span>
                         </li>
                       </ul>
+                      <div class="kit-catalog-actions">
+                        <button type="button" class="btn-outline" @click="verDetalleKit(kit)">Ver detalle</button>
+                      </div>
                     </article>
                   </div>
                 </section>
@@ -239,6 +260,11 @@
         <div v-if="successMsg" class="alert-success">
           {{ successMsg }}
           <button @click="successMsg = ''" class="alert-close">✕</button>
+        </div>
+
+        <div v-if="campaignWarnings.length" class="alert-warning" role="status">
+          <div><div v-for="warning in campaignWarnings" :key="warning">{{ warning }}</div></div>
+          <button @click="campaignWarnings = []" class="alert-close" aria-label="Cerrar advertencias">✕</button>
         </div>
 
         <div class="detalle-header">
@@ -378,6 +404,9 @@
           <button type="button" class="modal-close" aria-label="Cerrar" @click="modalCampana = false">✕</button>
         </div>
         <div class="modal-body campaign-modal-body">
+          <div v-if="campaignWarnings.length && errorSubidaImagenCampana" class="alert-warning" role="status">
+            <div v-for="warning in campaignWarnings" :key="warning">{{ warning }}</div>
+          </div>
           <section class="campaign-image-section" aria-labelledby="campaign-image-title">
             <div class="campaign-section-heading">
               <h3 id="campaign-image-title">Imagen de la campaña</h3>
@@ -851,6 +880,7 @@ const guardando    = ref(false)
 const errorMsg     = ref('')
 const campaignListError = ref('')
 const successMsg   = ref('')
+const campaignWarnings = ref<string[]>([])
 const busqueda     = ref('')
 const filtroEstado = ref('todos')
 const fechaInicio  = ref('')
@@ -1180,6 +1210,34 @@ const formatFecha = (f: string | null) => {
   const fecha = new Date(f)
   return isNaN(fecha.getTime()) ? '—' : fecha.toLocaleDateString('es-PE')
 }
+const formatFechaCorta = (f: string | null | undefined) => {
+  if (!f) return ''
+  const datePart = f.match(/^\d{4}-\d{2}-\d{2}/)?.[0]
+  const fecha = new Date(datePart ? `${datePart}T00:00:00` : f)
+  if (isNaN(fecha.getTime())) return ''
+  return fecha.toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }).replace(/\./g, '')
+}
+const vigenciaTexto = (c: any) =>
+  `${formatFechaCorta(c.fecha_inicio) || 'Sin fecha de inicio'} → ${formatFechaCorta(c.fecha_fin) || 'Sin fecha de fin'}`
+const estadoCampanaLabel = (campana: { estado: string; estado_vigencia?: string; fecha_inicio?: string | null }) => {
+  const estado = campana.estado_vigencia || campana.estado
+  const label = estado ? estado.charAt(0).toUpperCase() + estado.slice(1) : ''
+  const inicio = formatFechaCorta(campana.fecha_inicio)
+  return estado === 'programada' && inicio ? `${label} · empieza ${inicio}` : label
+}
+const totalKitsCampana = (c: any): number | null => {
+  const total = kitsMeta.value[c.id]?.total ?? (catalogosKits.value[c.id] ? catalogosKits.value[c.id]!.length : null)
+  return typeof total === 'number' ? total : null
+}
+const kitsChipLabel = (n: number) => `${n} ${n === 1 ? 'kit' : 'kits'}`
+const ventasValidadasCampana = (c: any): number | null => {
+  const value = c.ventas_validadas ?? kitsMeta.value[c.id]?.ventas_validadas
+  return typeof value === 'number' ? value : null
+}
+const ventasChipLabel = (n: number) => `${n} ${n === 1 ? 'venta validada' : 'ventas validadas'}`
+const stockKitDisponible = (kit: any): number | null =>
+  kit?.stock_central_disponible !== undefined || kit?.stock_central !== undefined ? stockCentralDisponible(kit) : null
+const cantidadProducto = (producto: any) => Number(producto?.cantidad ?? 1)
 const toDateInputValue = (value: string | null | undefined) => {
   if (!value) return ''
 
@@ -1260,8 +1318,8 @@ const campanasFiltradas = computed(() =>
   campanas.value.filter(c => {
     const matchEstado   = filtroEstado.value === 'todos' || c.estado === filtroEstado.value
     const matchBusqueda = c.nombre.toLowerCase().includes(busqueda.value.toLowerCase())
-    const campaignStart = c.fecha_inicio ? new Date(`${c.fecha_inicio}T00:00:00`) : null
-    const campaignEnd = c.fecha_fin ? new Date(`${c.fecha_fin}T23:59:59`) : campaignStart
+    const campaignStart = c.fecha_inicio ? new Date(`${c.fecha_inicio.slice(0, 10)}T00:00:00`) : null
+    const campaignEnd = c.fecha_fin ? new Date(`${c.fecha_fin.slice(0, 10)}T23:59:59`) : campaignStart
     const fromDate = fechaInicio.value ? new Date(`${fechaInicio.value}T00:00:00`) : null
     const toDate = fechaFin.value ? new Date(`${fechaFin.value}T23:59:59`) : null
     const matchDesde = !fromDate || !campaignEnd || campaignEnd >= fromDate
@@ -1377,6 +1435,7 @@ const cargarCampanas = async (pagina = 1) => {
     if (res.ok && json.status === 'success') {
       campanas.value = json.data.data ?? json.data
       meta.value = { total: json.data.total ?? campanas.value.length, current_page: json.data.current_page ?? 1, last_page: json.data.last_page ?? 1 }
+      kitsMeta.value = {}
       // cargar metadatos de kits para cada campaña
       campanas.value.forEach((c: any) => cargarKitsMeta(c.id))
       if (campanaSeleccionada.value) {
@@ -1393,6 +1452,7 @@ const cargarCampanas = async (pagina = 1) => {
 const cambiarPagina = (p: number) => cargarCampanas(p)
 
 const abrirModalCampana = (campana?: any) => {
+  campaignWarnings.value = []
   formErrors.value = {}
   campaignFormError.value = ''
   errorMsg.value = ''
@@ -1460,6 +1520,7 @@ const guardarImagenCampana = async (campanaId: number): Promise<{ ok: boolean; m
 
 const reintentarSubidaImagenCampana = async () => {
   if (!imagenCampanaPendienteId.value || !imagenCampanaSeleccionada.value) return
+  const isCreation = imagenCampanaPendienteEsCreacion.value
   errorSubidaImagenCampana.value = ''
   const result = await guardarImagenCampana(imagenCampanaPendienteId.value)
   if (!result.ok) {
@@ -1475,11 +1536,12 @@ const reintentarSubidaImagenCampana = async () => {
   imagenCampanaPendienteEsCreacion.value = false
   errorSubidaImagenCampana.value = ''
   limpiarSeleccionImagenCampana()
-  await cargarCampanas(meta.value.current_page)
+  await cargarCampanas(isCreation ? 1 : meta.value.current_page)
 }
 
 const guardarCampana = async () => {
   formErrors.value = {}
+  campaignWarnings.value = []
   campaignFormError.value = ''
   errorSubidaImagenCampana.value = ''
   const nombre = formCampana.value.nombre.trim()
@@ -1513,6 +1575,10 @@ const guardarCampana = async () => {
     const json   = await res.json()
     if (res.ok && json.status === 'success') {
       campaignFormError.value = ''
+      campaignWarnings.value = Array.isArray(json.advertencias)
+        ? json.advertencias.filter((warning: unknown): warning is string => typeof warning === 'string' && warning.trim().length > 0)
+        : []
+      successMsg.value = json.message ?? 'Campaña guardada correctamente.'
       const savedCampaign = json.data?.campana ?? json.data
       const rawCampaignId = savedCampaign?.id ?? (modoEdicion.value ? campanaEditando.value?.id : undefined)
       const campaignId = typeof rawCampaignId === 'number' ? rawCampaignId : Number(rawCampaignId)
@@ -1534,8 +1600,6 @@ const guardarCampana = async () => {
         if (uploadResult.imagenUrl) imagenCampanaActual.value = uploadResult.imagenUrl
       } else if (imagenCampanaSeleccionada.value) {
         successMsg.value = 'Campaña creada, pero la imagen no se pudo subir: el servidor no devolvió el identificador de la campaña.'
-      } else {
-        successMsg.value = json.message ?? 'Campaña guardada correctamente.'
       }
       modalCampana.value = false
       imagenCampanaPendienteId.value = null
@@ -1543,7 +1607,7 @@ const guardarCampana = async () => {
       errorSubidaImagenCampana.value = ''
       limpiarSeleccionImagenCampana()
       if (campanaSeleccionada.value) campanaSeleccionada.value = savedCampaign
-      await cargarCampanas(meta.value.current_page)
+      await cargarCampanas(modoEdicion.value ? meta.value.current_page : 1)
     }
     else {
       const responseErrors: Record<string, unknown> =
@@ -1923,9 +1987,10 @@ html, body, #app { margin:0!important; padding:0!important; height:100%!importan
 .btn-danger:disabled { opacity:0.6; cursor:not-allowed; }
 .alert-error { position:relative; z-index:2201; background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; padding:12px 16px; border-radius:8px; display:flex; justify-content:space-between; align-items:center; font-size:13px; }
 .alert-success { position:relative; z-index:2201; background:#f0fdf4; border:1px solid #bbf7d0; color:#166534; padding:12px 16px; border-radius:8px; display:flex; justify-content:space-between; align-items:center; font-size:13px; }
+.alert-warning { background:#fffbeb; border:1px solid #fde68a; color:#92400e; padding:12px 16px; border-radius:8px; display:flex; justify-content:space-between; gap:12px; font-size:13px; }
 .alert-close { background:none; border:none; cursor:pointer; color:#b91c1c; font-size:16px; }
 .content-layout { display:flex; gap:20px; align-items:flex-start; }
-.filters-panel { width:200px; flex-shrink:0; background:white; border-radius:12px; padding:18px; box-shadow:0 2px 8px rgba(0,0,0,0.06); }
+.filters-panel { width:240px; flex-shrink:0; box-sizing:border-box; background:white; border:1px solid #e2e8f0; border-radius:16px; padding:18px; box-shadow:0 2px 8px rgba(15,23,42,.05); }
 .filters-title { font-size:14px; font-weight:700; color:#1a1a1a; margin:0 0 16px; }
 .filter-section { margin-bottom:20px; }
 .filter-label { font-size:11px; font-weight:700; color:#888; text-transform:uppercase; letter-spacing:1px; display:block; margin-bottom:8px; }
@@ -1937,11 +2002,14 @@ html, body, #app { margin:0!important; padding:0!important; height:100%!importan
 .date-label { font-size:11px; color:#888; display:block; margin-bottom:4px; }
 .date-input { width:100%; border:1px solid #e2e8f0; border-radius:6px; padding:6px 10px; font-size:12px; color:#333; outline:none; box-sizing:border-box; }
 .date-input:focus { border-color:#4ab8f5; }
-.resumen-box { background:#f8fafc; border-radius:8px; padding:12px; }
-.resumen-title { font-size:12px; font-weight:700; color:#444; margin:0 0 10px; }
-.resumen-row { display:flex; justify-content:space-between; font-size:12px; color:#666; padding:3px 0; border-bottom:1px solid #eee; }
+.resumen-box { background:#f8fafc; border:1px solid #eef2f7; border-radius:12px; padding:12px; }
+.resumen-title { margin:0 0 8px; }
+.resumen-row { display:flex; justify-content:space-between; gap:8px; font-size:13px; color:#64748b; padding:6px 0; border-bottom:1px solid #eef2f7; }
 .resumen-row:last-child { border-bottom:none; }
-.resumen-val { font-weight:700; color:#1a1a1a; }
+.resumen-val { font-weight:700; color:#0f172a; font-size:14px; }
+.filters-panel :deep(.date-picker),.filters-panel :deep(.date-picker-control) { width:100%; min-width:0; box-sizing:border-box; }
+.filters-panel :deep(.date-picker) { margin-bottom:10px; }
+.filters-panel :deep(.date-picker input) { min-width:0; text-overflow:ellipsis; }
 .table-area { flex:1; background:white; border-radius:12px; padding:20px; box-shadow:0 2px 8px rgba(0,0,0,0.06); }
 .table-toolbar { display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; }
 .table-wrap { overflow-x:auto; }
@@ -1968,6 +2036,9 @@ html, body, #app { margin:0!important; padding:0!important; height:100%!importan
 .stock-agotado { color:#b91c1c; font-weight:700; }
 .badge { display:inline-block; padding:4px 12px; border-radius:20px; font-size:11px; font-weight:600; }
 .estado-activa     { background:#dcfce7; color:#166534; }
+.estado-vigente    { background:#dcfce7; color:#166534; }
+.estado-programada { background:#fef3c7; color:#92400e; }
+.estado-vencida    { background:#f1f5f9; color:#64748b; }
 .estado-finalizada { background:#e0e7ff; color:#3730a3; }
 .estado-pausada    { background:#fef3c7; color:#b45309; }
 .estado-borrador   { background:#f1f5f9; color:#64748b; }
@@ -2022,47 +2093,59 @@ html, body, #app { margin:0!important; padding:0!important; height:100%!importan
 .campaign-list-area { min-width:0; flex:1; }
 .campaign-list-toolbar { display:flex; justify-content:flex-end; margin-bottom:16px; }
 .campaign-card-list { display:grid; gap:16px; }
-.campaign-card { overflow:hidden; border:1px solid #e2e8f0; border-radius:12px; background:#fff; box-shadow:0 2px 8px rgba(0,0,0,.05); }
+.campaign-card { overflow:hidden; border:1px solid #e2e8f0; border-radius:16px; background:#fff; box-shadow:0 2px 8px rgba(15,23,42,.05); }
 .campaign-card-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px; }
 .campaign-card-toggle { display:flex; align-items:center; gap:16px; flex:1; min-width:0; padding:0; border:0; background:transparent; color:inherit; text-align:left; cursor:pointer; }
-.campaign-card-image { width:112px; aspect-ratio:16/9; flex:0 0 auto; overflow:hidden; border-radius:8px; background:#f1f5f9; }
+.campaign-card-image { width:72px; height:72px; flex:0 0 auto; overflow:hidden; border-radius:12px; background:#f1f5f9; }
 .campaign-card-image img,.kit-catalog-image img,.kit-product-image img,.campaign-kit-modal-image img,.campaign-image-preview>img { display:block; width:100%; height:100%; object-fit:cover; }
-.campaign-image-placeholder { display:flex; width:100%; height:100%; align-items:center; justify-content:center; color:#94a3b8; background:#f1f5f9; }
-.campaign-card-copy { display:flex; min-width:0; flex-direction:column; gap:8px; }
+.campaign-image-placeholder { display:flex; width:100%; height:100%; align-items:center; justify-content:center; color:#6b8fb5; background:linear-gradient(135deg,#e0f2fe,#e0e7ff); }
+.campaign-card-copy { display:flex; min-width:0; flex:1; flex-direction:column; gap:6px; }
+.campaign-card-title-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0; }
 .campaign-card-title { color:#172033; font-size:16px; font-weight:700; overflow-wrap:anywhere; }
-.campaign-card-meta { display:flex; align-items:center; flex-wrap:wrap; gap:8px; color:#64748b; font-size:12px; }
-.campaign-card-meta .badge { flex:0 0 auto; }
-.campaign-card-chevron { flex:0 0 auto; color:#1a6ab5; font-size:24px; font-weight:500; }
+.campaign-card-meta { color:#64748b; font-size:12px; }
+.campaign-card-chips { display:flex; flex:0 0 auto; flex-wrap:wrap; justify-content:flex-end; gap:6px; }
+.chip { display:inline-block; padding:3px 10px; border-radius:999px; background:#f1f5f9; color:#475569; font-size:11px; font-weight:600; white-space:nowrap; }
+.chip-success { background:#dcfce7; color:#166534; }
+.campaign-card-chevron { flex:0 0 auto; color:#1a6ab5; transition:transform .25s ease; }
+.campaign-card-chevron.open { transform:rotate(180deg); }
 .campaign-card-actions { display:flex; flex:0 0 auto; gap:8px; }
 .campaign-card-actions .btn-action { white-space:nowrap; }
 .campaign-catalog { padding:16px; border-top:1px solid #e2e8f0; background:#f8fafc; }
 .campaign-catalog-heading,.campaign-section-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .campaign-catalog-heading { margin-bottom:16px; }
 .campaign-catalog-heading h2,.campaign-section-heading h3 { margin:0; color:#1f2937; font-size:14px; font-weight:700; }
-.kit-catalog-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:16px; }
-.kit-catalog-card { min-width:0; padding:16px; border:1px solid #e2e8f0; border-radius:10px; background:#fff; }
+.kit-catalog-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
+.kit-catalog-card { display:flex; flex-direction:column; gap:10px; min-width:0; max-width:360px; padding:14px; border:1px solid #e2e8f0; border-radius:16px; background:#fff; box-shadow:0 2px 8px rgba(15,23,42,.05); }
 .kit-catalog-open { display:grid; width:100%; gap:8px; padding:0; border:0; background:transparent; color:inherit; text-align:left; cursor:pointer; }
-.kit-catalog-image { display:block; width:100%; aspect-ratio:16/9; overflow:hidden; border-radius:7px; background:#f1f5f9; }
+.kit-catalog-image { display:block; width:100%; aspect-ratio:4/3; max-height:180px; overflow:hidden; border-radius:10px; background:#f1f5f9; }
 .kit-catalog-title { color:#1f2937; font-size:14px; font-weight:700; overflow-wrap:anywhere; }
-.kit-product-list { display:grid; gap:8px; margin:8px 0 0; padding:8px 0 0; border-top:1px solid #e2e8f0; list-style:none; }
+.kit-catalog-price { color:#1a6ab5; font-size:16px; font-weight:800; }
+.kit-catalog-meta { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.kit-stock { font-size:12px; }
+.kit-product-qty { flex:0 0 auto; color:#475569; font-size:12px; font-weight:700; }
+.kit-catalog-actions { margin-top:auto; display:flex; }
+.kit-catalog-actions .btn-outline { flex:1; justify-content:center; }
+.kit-product-list { display:grid; gap:8px; margin:0; padding:8px 0 0; border-top:1px solid #e2e8f0; list-style:none; }
 .kit-product-list li { display:flex; min-width:0; align-items:center; gap:8px; }
 .kit-product-image { width:40px; height:40px; flex:0 0 auto; overflow:hidden; border-radius:6px; background:#f1f5f9; }
-.kit-product-copy { display:flex; min-width:0; flex-direction:column; gap:2px; }
+.kit-product-copy { display:flex; min-width:0; flex:1; flex-direction:column; gap:2px; }
 .kit-product-copy strong,.kit-product-copy small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .kit-product-copy strong { color:#334155; font-size:12px; }
 .kit-product-copy small { color:#64748b; font-size:11px; }
-.campaign-catalog-empty,.campaign-empty-state { padding:24px; color:#64748b; text-align:center; }
+.campaign-catalog-empty,.campaign-empty-state { display:flex; flex-direction:column; align-items:center; gap:8px; padding:32px 24px; color:#94a3b8; text-align:center; }
+.campaign-catalog-empty p,.campaign-empty-state p { margin:0; color:#64748b; font-size:13px; }
+.campaign-empty-state { border:1px solid #e2e8f0; border-radius:16px; background:#fff; }
 .campaign-load-error { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px; border:1px solid #fecaca; border-radius:8px; background:#fff7f7; color:#991b1b; }
 .campaign-load-error p { margin:0; font-size:13px; }
 .campaign-skeleton,.kit-skeleton { display:flex; gap:16px; padding:16px; border:1px solid #e2e8f0; border-radius:12px; background:#fff; }
-.campaign-skeleton-image { width:112px; aspect-ratio:16/9; flex:0 0 auto; border-radius:8px; background:#e9edf2; }
+.campaign-skeleton-image { width:72px; height:72px; flex:0 0 auto; border-radius:12px; background:#e9edf2; }
 .campaign-skeleton-copy { display:grid; flex:1; align-content:center; gap:10px; }
 .campaign-skeleton-copy span,.kit-skeleton span,.campaign-kit-modal-skeleton span { height:12px; border-radius:6px; background:#e9edf2; animation:campaign-pulse 1.2s ease-in-out infinite alternate; }
 .campaign-skeleton-copy span:first-child { width:45%; height:16px; }
 .campaign-skeleton-copy span:nth-child(2) { width:75%; }
 .campaign-skeleton-copy span:nth-child(3) { width:30%; }
-.kit-skeleton { min-height:160px; flex-direction:column; justify-content:center; }
-.kit-skeleton span:first-child { width:100%; height:80px; }
+.kit-skeleton { min-height:160px; flex-direction:column; justify-content:center; border-radius:16px; }
+.kit-skeleton span:first-child { width:100%; height:120px; }
 .kit-skeleton span:nth-child(2) { width:70%; }
 .kit-skeleton span:nth-child(3) { width:45%; }
 @keyframes campaign-pulse { to { opacity:.45; } }
@@ -2131,16 +2214,22 @@ html, body, #app { margin:0!important; padding:0!important; height:100%!importan
   outline:3px solid #1d8bd1;
   outline-offset:3px;
 }
+@media (max-width:1024px) {
+  .kit-catalog-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
 @media (max-width:640px) {
   .content-layout { flex-direction:column; }
   .filters-panel,.campaign-list-area { width:100%; box-sizing:border-box; }
   .campaign-card-heading { align-items:flex-start; flex-direction:column; gap:8px; }
-  .campaign-card-toggle { width:100%; gap:8px; }
-  .campaign-card-image { width:88px; }
+  .campaign-card-toggle { width:100%; gap:8px; flex-wrap:wrap; }
+  .campaign-card-copy { flex-basis:calc(100% - 140px); }
+  .campaign-card-chips { order:3; justify-content:flex-start; }
+  .campaign-card-image { width:64px; height:64px; }
   .campaign-card-actions { width:100%; }
   .campaign-card-actions .btn-action { flex:1; }
   .campaign-catalog { padding:8px; }
   .kit-catalog-grid { grid-template-columns:1fr; }
+  .kit-catalog-card { max-width:none; }
   .campaign-image-upload-status { align-items:flex-start; flex-direction:column; }
   .campaign-kit-modal-item { flex-wrap:wrap; }
   .campaign-kit-modal-name { flex-basis:calc(100% - 80px); }

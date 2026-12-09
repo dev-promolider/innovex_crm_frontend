@@ -51,6 +51,22 @@ export interface ApprovalListItem {
   } | null
 }
 
+export interface ApprovalStatistics {
+  en_revision: number
+  pendiente_activacion: number
+  activas: number
+  suspendidas: number
+}
+
+export interface ApprovalStatusHistory {
+  id: number
+  estado_anterior: string | null
+  estado_nuevo: string
+  usuario_id: number | null
+  motivo: string | null
+  created_at: string | null
+}
+
 export interface ApprovalValidationSignature {
   tipo_firma: string
   huella_firma: string
@@ -127,10 +143,14 @@ export interface ApprovalDetail {
   rango_propuesto: ApprovalRankSummary | null
   patrocinador_propuesto: ApprovalSponsorSummary | null
   validacion_global: {
-    firma_identidad_registrada: boolean
-    firma_identidad_activa: ApprovalValidationSignature | null
-    consentimientos_firma_identidad: readonly ApprovalConsentSummary[]
+    biometria_registrada: boolean
+    biometria_activa: { tipo_biometria: string; version: number | null; registrada_at: string | null } | null
+    consentimientos_biometricos: readonly ApprovalConsentSummary[]
   }
+  documentos: readonly { url?: string; nombre?: string }[]
+  documentos_disponibles: boolean
+  evidencia_biometrica: { estado: string; fecha: string | null; proveedor: string | null }
+  historial_estados: readonly ApprovalStatusHistory[]
   riesgo_dispositivos: {
     total_dispositivos: number
     dispositivos_bloqueados: number

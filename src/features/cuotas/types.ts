@@ -53,6 +53,29 @@ export interface MisCuotasResumen {
   moneda: string
 }
 
+export interface MiDeuda {
+  limite: number
+  deuda_pendiente: number
+  deuda_total: number
+  reservado: number
+  entregado_por_pagar: number
+  disponible: number
+  fecha_limite: string | null
+  dias_restantes: number | null
+  recargos_pendientes: number
+  estado?: string
+}
+
+export interface MovimientoDeuda {
+  id?: number
+  tipo: string
+  fecha: string
+  monto: number
+  saldo_posterior: number
+  referencia?: string | null
+  descripcion?: string | null
+}
+
 export interface CuotasTotales {
   monto: number
   pagado: number

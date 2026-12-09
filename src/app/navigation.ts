@@ -15,6 +15,7 @@ export type NavigationIconName =
   | 'debts'
   | 'installments'
   | 'rewards'
+  | 'points'
   | 'reports'
   | 'settings'
   | 'profile'
@@ -52,5 +53,6 @@ export const primaryNavigation: NavigationItem[] = [
 export const secondaryNavigation: NavigationItem[] = [
   { to: '/perfil', labelKey: 'nav.profile.label', icon: 'profile', descriptionKey: 'nav.profile.description' },
   { to: '/usuarios', labelKey: 'nav.users.label', icon: 'users', descriptionKey: 'nav.users.description', requiresSuperadmin: true },
+  { to: '/puntos-innovex', labelKey: 'nav.globalPoints.label', icon: 'points', descriptionKey: 'nav.globalPoints.description', requiresSuperadmin: true },
   { to: '/configuracion', labelKey: 'nav.configuration.label', icon: 'settings', descriptionKey: 'nav.configuration.description', requiresWorkspaceContext: true },
 ]

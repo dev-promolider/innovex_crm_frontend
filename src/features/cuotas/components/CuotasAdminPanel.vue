@@ -87,10 +87,10 @@ onMounted(() => {
     <div v-if="successMsg" class="cuotas-ok" role="status">{{ successMsg }}<button type="button" aria-label="Cerrar" @click="successMsg = ''">✕</button></div>
 
     <div v-if="totales" class="cuotas-totals">
-      <div><span>Monto total</span><strong>{{ formatCurrency(totales.monto, totales.moneda) }}</strong></div>
-      <div><span>Pagado</span><strong class="ok">{{ formatCurrency(totales.pagado, totales.moneda) }}</strong></div>
-      <div><span>Pendiente</span><strong class="warn">{{ formatCurrency(totales.pendiente, totales.moneda) }}</strong></div>
-      <div><span>Vencido</span><strong class="bad">{{ formatCurrency(totales.vencido, totales.moneda) }}</strong></div>
+      <div><span>Monto total</span><strong>{{ formatCurrency(totales.monto, 'USD') }}</strong></div>
+      <div><span>Pagado</span><strong class="ok">{{ formatCurrency(totales.pagado, 'USD') }}</strong></div>
+      <div><span>Pendiente</span><strong class="warn">{{ formatCurrency(totales.pendiente, 'USD') }}</strong></div>
+      <div><span>Vencido</span><strong class="bad">{{ formatCurrency(totales.vencido, 'USD') }}</strong></div>
     </div>
 
     <p v-if="isLoadingCuotas" class="muted" role="status">Cargando cuotas…</p>
@@ -111,9 +111,9 @@ onMounted(() => {
               {{ formatVencimiento(cuota.fecha_vencimiento) }}
               <small v-if="cuota.estado !== 'pagada'" class="muted">{{ diasLabel(cuota.dias_restantes) }}</small>
             </td>
-            <td>{{ formatCurrency(cuota.monto, cuota.moneda) }}</td>
-            <td>{{ formatCurrency(cuota.monto_pagado, cuota.moneda) }}</td>
-            <td>{{ formatCurrency(cuota.saldo, cuota.moneda) }}</td>
+            <td>{{ formatCurrency(cuota.monto, 'USD') }}</td>
+            <td>{{ formatCurrency(cuota.monto_pagado, 'USD') }}</td>
+            <td>{{ formatCurrency(cuota.saldo, 'USD') }}</td>
             <td><CuotaEstadoBadge :estado="cuota.estado" /></td>
             <td><button v-if="cuota.estado !== 'pagada'" type="button" class="cuotas-manual" @click="openManual(cuota)">Registrar pago manual</button></td>
           </tr>

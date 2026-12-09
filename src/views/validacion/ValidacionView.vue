@@ -15,7 +15,8 @@
             <p class="admin-list-page__subtitle">
               <span v-if="activeTab === 'ventas' && cargando">Cargando...</span>
               <span v-else-if="activeTab === 'ventas'">{{ ventasFiltradas.length }} ventas visibles en la cola administrativa</span>
-              <span v-else>{{ pendingBankCount }} ventas aprobadas esperan confirmacion bancaria</span>
+              <span v-else-if="activeTab === 'banco'">{{ pendingBankCount }} ventas aprobadas esperan confirmacion bancaria</span>
+              <span v-else>Consulta de pedidos de catálogo (solo lectura)</span>
             </p>
           </div>
         </div>
@@ -39,6 +40,14 @@
             Confirmacion bancaria
             <span class="view-switcher__count">{{ pendingBankCount }}</span>
           </button>
+          <button
+            type="button"
+            class="view-switcher__tab"
+            :class="{ 'view-switcher__tab--active': activeTab === 'catalogo' }"
+            @click="activeTab = 'catalogo'; cargarPedidosCatalogo(1)"
+          >
+            Pedidos de catálogo
+          </button>
         </div>
 
         <BankValidationPanel
@@ -46,7 +55,111 @@
           @pending-count-change="pendingBankCount = $event"
         />
 
-        <div v-else class="content-layout">
+        <section v-else-if="activeTab === 'catalogo'" class="catalog-validation-panel">
+          <div class="catalog-validation-toolbar">
+            <DatePicker
+              id="catalog-orders-date-from"
+              :model-value="catalogoDesde"
+              label="Desde"
+              :range-start="catalogoDesde"
+              :range-end="catalogoHasta"
+              @update:model-value="actualizarCatalogoDesde"
+            />
+            <DatePicker
+              id="catalog-orders-date-to"
+              :model-value="catalogoHasta"
+              label="Hasta"
+              :min="catalogoDesde"
+              :range-start="catalogoDesde"
+              :range-end="catalogoHasta"
+              @update:model-value="actualizarCatalogoHasta"
+            />
+          </div>
+          <div v-if="catalogoError" class="catalog-validation-error" role="alert">
+            <span>{{ catalogoError }}</span>
+            <button v-if="catalogoReintentar" type="button" class="catalog-retry-button" :disabled="catalogoCargando" @click="cargarPedidosCatalogo(catalogoPagina)">
+              {{ catalogoCargando ? 'Cargando...' : 'Reintentar' }}
+            </button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table catalog-validation-table">
+              <thead>
+                <tr>
+                  <th>Pedido</th>
+                  <th>Distribuidor</th>
+                  <th>Entrega</th>
+                  <th>Ítems</th>
+                  <th>Base</th>
+                  <th>Cobertura de pago</th>
+                  <th>Comisiones</th>
+                  <th>Revisión</th>
+                </tr>
+              </thead>
+              <tbody :aria-busy="catalogoCargando">
+                <template v-if="catalogoCargando">
+                  <tr v-for="row in 4" :key="`catalog-skeleton-${row}`" class="catalog-skeleton-row">
+                    <td v-for="column in 8" :key="column"><span class="catalog-skeleton" /></td>
+                  </tr>
+                </template>
+                <template v-else>
+                  <tr v-if="pedidosCatalogo.length === 0 && !catalogoError">
+                    <td colspan="8" class="empty-state">
+                      <div class="empty-state-content">
+                        <span>No hay pedidos de catálogo para este período.</span>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr v-for="pedido in pedidosCatalogo" :key="pedido.id" :class="{ 'catalog-review-row': pedido.para_revision }">
+                    <td><strong>{{ pedido.codigo }}</strong></td>
+                    <td>{{ pedido.distribuidor?.nombre ?? '—' }}</td>
+                    <td>{{ formatCatalogDelivery(pedido.entregado_en) }}</td>
+                    <td>
+                      <div>{{ pedido.items.length }} ítems</div>
+                      <details v-if="pedido.items.length" class="catalog-items-details">
+                        <summary>Ver detalle</summary>
+                        <ul>
+                          <li v-for="item in pedido.items" :key="item.id">
+                            {{ item.nombre ?? `Kit ${item.kit_id}` }} · {{ item.cantidad }} × {{ formatCurrency(Number(item.precio_referencial)) }}
+                            ({{ formatCurrency(Number(item.importe)) }})
+                          </li>
+                        </ul>
+                      </details>
+                    </td>
+                    <td>{{ formatCurrency(pedido.base) }}</td>
+                    <td class="catalog-coverage-cell">
+                      <div>{{ formatCurrency(pedido.capital_cubierto) }} / {{ formatCurrency(pedido.base) }}</div>
+                      <div class="catalog-coverage-track" role="progressbar" :aria-valuenow="coveragePercent(pedido)" aria-valuemin="0" aria-valuemax="100">
+                        <span :style="{ width: `${coveragePercent(pedido)}%` }" />
+                      </div>
+                    </td>
+                    <td>
+                      <span class="catalog-commission-badge" :class="`catalog-commission-badge--${pedido.estado_comisiones}`">
+                        {{ catalogCommissionStateLabel(pedido.estado_comisiones) }}
+                      </span>
+                    </td>
+                    <td>
+                      <template v-if="pedido.para_revision">
+                        <span class="catalog-review-badge">Para revisión</span>
+                        <small class="catalog-review-reason">{{ catalogReviewReason(pedido.motivo_revision) }}</small>
+                      </template>
+                      <span v-else>—</span>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+          <div v-if="catalogoUltimaPagina > 1" class="admin-table-footer">
+            <span class="admin-table-count">Página {{ catalogoPagina }} de {{ catalogoUltimaPagina }} — {{ catalogoTotal }} total</span>
+            <div class="admin-pagination">
+              <button class="admin-page-btn" :disabled="catalogoPagina === 1 || catalogoCargando" @click="cargarPedidosCatalogo(catalogoPagina - 1)">Anterior</button>
+              <button class="admin-page-btn admin-page-btn--active">{{ catalogoPagina }}</button>
+              <button class="admin-page-btn" :disabled="catalogoPagina === catalogoUltimaPagina || catalogoCargando" @click="cargarPedidosCatalogo(catalogoPagina + 1)">Siguiente</button>
+            </div>
+          </div>
+        </section>
+
+        <div v-else-if="activeTab === 'ventas'" class="content-layout">
           <!-- Panel Filtros -->
           <aside class="filters-panel">
             <h3 class="filters-title">Filtros</h3>
@@ -324,8 +437,41 @@ const { ensureCurrencyLoaded, formatCurrency } = useWorkspaceCurrency()
 const hdrs = () => authHeaders({ 'Content-Type': 'application/json' })
 
 // ── State ──
-const activeTab = shallowRef<'ventas' | 'banco'>('ventas')
+const activeTab = shallowRef<'ventas' | 'banco' | 'catalogo'>('ventas')
 const pendingBankCount = shallowRef(0)
+interface CatalogOrderItem {
+  id: number
+  kit_id: number
+  nombre: string | null
+  campana_id: number | null
+  cantidad: number
+  precio_referencial: string
+  importe: string
+}
+
+interface CatalogOrder {
+  id: number
+  codigo: string
+  distribuidor: { membresia_id: number; nombre: string }
+  entregado_en: string | null
+  items: CatalogOrderItem[]
+  base: number
+  capital_cubierto: number
+  para_revision: boolean
+  motivo_revision: string | null
+  estado_comisiones: 'pendiente_liberacion' | 'liberada' | 'retenida' | 'cancelada' | 'mixto' | 'sin_comisiones'
+  comisiones_por_estado: Record<string, unknown> | unknown[]
+}
+
+const pedidosCatalogo = shallowRef<CatalogOrder[]>([])
+const catalogoCargando = shallowRef(false)
+const catalogoError = shallowRef('')
+const catalogoReintentar = shallowRef(false)
+const catalogoDesde = shallowRef('')
+const catalogoHasta = shallowRef('')
+const catalogoPagina = shallowRef(1)
+const catalogoUltimaPagina = shallowRef(1)
+const catalogoTotal = shallowRef(0)
 const todasVentas = shallowRef<any[]>([])
 const ventas      = shallowRef<any[]>([])
 const cargando    = shallowRef(false)
@@ -359,6 +505,107 @@ const getLoadErrorMessage = (status: number) =>
   status === 404
     ? 'Esta sección todavía no está disponible'
     : 'No pudimos cargar la información. Inténtalo de nuevo'
+
+const catalogCommissionStateLabel = (state: CatalogOrder['estado_comisiones']) => ({
+  pendiente_liberacion: 'Pendiente',
+  liberada: 'Liberada',
+  retenida: 'Retenida',
+  cancelada: 'Cancelada',
+  mixto: 'Mixto',
+  sin_comisiones: 'Sin comisiones',
+}[state])
+
+const catalogReviewReason = (reason: string | null) => ({
+  historico: 'Anterior a la activación del sistema',
+  sin_credito: 'Sin crédito aprobado',
+  sin_movimiento_credito: 'Sin movimiento de crédito',
+  comision_cero: 'Comisión redondeada a 0,00',
+  sin_registro: 'Sin registro de cálculo',
+}[reason ?? ''] ?? reason ?? '')
+
+const formatCatalogDelivery = (value: string | null) => {
+  if (!value) return '—'
+  const [datePart = '', timePart = ''] = value.split(' ')
+  if (!datePart) return '—'
+  const [yearPart, monthPart, dayPart] = datePart.split('-')
+  if (yearPart === undefined || monthPart === undefined || dayPart === undefined) return '—'
+  const year = Number(yearPart)
+  const month = Number(monthPart)
+  const day = Number(dayPart)
+  const [hours = 0, minutes = 0, seconds = 0] = timePart.split(':').map(Number)
+  const localDate = new Date(year, month - 1, day, hours, minutes, seconds)
+  return localDate.toLocaleString('es-PE')
+}
+
+const coveragePercent = (order: CatalogOrder) =>
+  order.base > 0 ? Math.min(100, Math.max(0, order.capital_cubierto / order.base * 100)) : 0
+
+const clearCatalogPagination = () => {
+  catalogoPagina.value = 1
+  catalogoUltimaPagina.value = 1
+  catalogoTotal.value = 0
+}
+
+const cargarPedidosCatalogo = async (page = 1) => {
+  catalogoCargando.value = true
+  catalogoError.value = ''
+  catalogoReintentar.value = false
+
+  const params = new URLSearchParams({ page: String(page) })
+  if (catalogoDesde.value) params.set('desde', catalogoDesde.value)
+  if (catalogoHasta.value) params.set('hasta', catalogoHasta.value)
+
+  try {
+    const response = await fetch(`${API_BASE}/workspace/admin/finanzas/pedidos-catalogo?${params.toString()}`, { headers: hdrs() })
+    if (response.status === 401) {
+      cerrarSesion()
+      return
+    }
+    if (response.status === 403) {
+      catalogoError.value = 'No tienes permiso para ver esta información'
+      pedidosCatalogo.value = []
+      clearCatalogPagination()
+      return
+    }
+    if (response.status === 503) {
+      catalogoError.value = 'El reporte todavía no está disponible. Inténtalo nuevamente más tarde.'
+      catalogoReintentar.value = true
+      pedidosCatalogo.value = []
+      clearCatalogPagination()
+      return
+    }
+    if (!response.ok) {
+      catalogoError.value = 'No pudimos cargar los pedidos de catálogo. Inténtalo de nuevo.'
+      pedidosCatalogo.value = []
+      clearCatalogPagination()
+      return
+    }
+
+    const json = await response.json()
+    const paginator = json.data?.data
+    pedidosCatalogo.value = paginator?.data ?? []
+    catalogoPagina.value = paginator?.current_page ?? page
+    catalogoUltimaPagina.value = paginator?.last_page ?? 1
+    catalogoTotal.value = paginator?.total ?? pedidosCatalogo.value.length
+  } catch {
+    catalogoError.value = 'No pudimos cargar los pedidos de catálogo. Inténtalo de nuevo.'
+    pedidosCatalogo.value = []
+    clearCatalogPagination()
+  } finally {
+    catalogoCargando.value = false
+  }
+}
+
+const actualizarCatalogoDesde = (value: string) => {
+  catalogoDesde.value = value
+  if (value && catalogoHasta.value && catalogoHasta.value < value) catalogoHasta.value = ''
+  void cargarPedidosCatalogo(1)
+}
+
+const actualizarCatalogoHasta = (value: string) => {
+  catalogoHasta.value = value
+  void cargarPedidosCatalogo(1)
+}
 
 const formatFecha = (f: string) => {
   if (!f) return '—'
@@ -597,6 +844,34 @@ html, body, #app { margin:0!important; padding:0!important; height:100%!importan
 .view-switcher__tab { display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:999px; border:1px solid #dbe4f0; background:white; color:#516072; font-size:12px; font-weight:700; cursor:pointer; }
 .view-switcher__tab--active { background:#1a3a5c; color:white; border-color:#1a3a5c; box-shadow:0 10px 22px rgba(26,58,92,0.18); }
 .view-switcher__count { display:inline-flex; align-items:center; justify-content:center; min-width:22px; height:22px; padding:0 8px; border-radius:999px; background:rgba(74,184,245,0.12); color:inherit; font-size:11px; }
+.catalog-validation-panel { min-width:0; background:#fff; border:1px solid #e2e8f0; border-radius:12px; padding:18px; box-shadow:0 2px 8px rgba(0,0,0,0.06); }
+.catalog-validation-toolbar { display:flex; flex-wrap:wrap; gap:12px; margin-bottom:16px; }
+.catalog-validation-toolbar :deep(.date-picker) { min-width:180px; }
+.catalog-validation-error { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; padding:12px 14px; border:1px solid #fecaca; border-radius:8px; background:#fef2f2; color:#991b1b; font-size:13px; }
+.catalog-retry-button { padding:7px 12px; border:1px solid #b91c1c; border-radius:7px; background:#fff; color:#991b1b; font-weight:700; cursor:pointer; }
+.catalog-retry-button:disabled { opacity:.6; cursor:wait; }
+.catalog-validation-table { min-width:1040px; }
+.catalog-validation-table td { min-width:100px; }
+.catalog-items-details { margin-top:5px; }
+.catalog-items-details summary { color:#1a6ab5; cursor:pointer; font-weight:600; }
+.catalog-items-details ul { min-width:230px; padding-left:18px; line-height:1.6; }
+.catalog-coverage-cell { min-width:150px; }
+.catalog-coverage-track { height:7px; margin-top:6px; overflow:hidden; border-radius:99px; background:#e2e8f0; }
+.catalog-coverage-track span { display:block; height:100%; border-radius:inherit; background:#2563eb; }
+.catalog-commission-badge, .catalog-review-badge { display:inline-flex; padding:4px 8px; border-radius:999px; font-size:11px; font-weight:700; white-space:nowrap; }
+.catalog-commission-badge--pendiente_liberacion { background:#fef3c7; color:#92400e; }
+.catalog-commission-badge--liberada { background:#dcfce7; color:#166534; }
+.catalog-commission-badge--retenida { background:#ffedd5; color:#c2410c; }
+.catalog-commission-badge--cancelada { background:#e5e7eb; color:#4b5563; }
+.catalog-commission-badge--mixto { background:#dbeafe; color:#1d4ed8; }
+.catalog-commission-badge--sin_comisiones { background:#f3f4f6; color:#6b7280; }
+.catalog-review-row { background:#fff7ed; }
+.catalog-review-row:hover { background:#ffedd5 !important; }
+.catalog-review-badge { background:#ffedd5; color:#9a3412; }
+.catalog-review-reason { display:block; margin-top:5px; color:#7c2d12; line-height:1.4; }
+.catalog-skeleton-row td { padding:14px 12px; }
+.catalog-skeleton { display:block; width:100%; min-width:52px; height:12px; border-radius:999px; background:linear-gradient(90deg,#edf2f7 25%,#f8fafc 50%,#edf2f7 75%); background-size:200% 100%; animation:catalog-skeleton-pulse 1.2s ease-in-out infinite; }
+@keyframes catalog-skeleton-pulse { to { background-position:-200% 0; } }
 .content-layout { display:flex; gap:20px; align-items:flex-start; }
 .filters-panel { width:200px; flex-shrink:0; background:white; border-radius:12px; padding:18px; box-shadow:0 2px 8px rgba(0,0,0,0.06); }
 .filters-title { font-size:14px; font-weight:700; color:#1a1a1a; margin:0 0 14px; }

@@ -196,6 +196,19 @@ withDefaults(
   </svg>
 
   <svg
+    v-else-if="name === 'points'"
+    :width="size"
+    :height="size"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="2"
+  >
+    <circle cx="12" cy="12" r="9" />
+    <path d="M15.5 8.5c-.7-.7-1.6-1-3-1-1.7 0-2.8.8-2.8 2s1 1.8 2.8 2.2 2.8 1 2.8 2.3-1.1 2.1-2.9 2.1c-1.4 0-2.5-.4-3.3-1.2M12.5 5.5v13" />
+  </svg>
+
+  <svg
     v-else-if="name === 'reports'"
     :width="size"
     :height="size"

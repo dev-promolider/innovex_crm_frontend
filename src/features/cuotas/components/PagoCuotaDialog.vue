@@ -64,7 +64,7 @@ const submit = () => {
     return
   }
   if (monto > props.cuota.saldo) {
-    localError.value = `El monto no puede superar el saldo de ${formatCurrency(props.cuota.saldo, props.cuota.moneda)}.`
+    localError.value = `El monto no puede superar el saldo de ${formatCurrency(props.cuota.saldo, 'USD')}.`
     return
   }
   if (!form.referencia.trim()) {
@@ -93,7 +93,7 @@ const submit = () => {
   <AppModal
     :open="open"
     title="Registrar pago"
-    :description="cuota ? `Cuota ${cuota.numero} de ${cuota.total_cuotas} · Saldo ${formatCurrency(cuota.saldo, cuota.moneda)}` : ''"
+    :description="cuota ? `Cuota ${cuota.numero} de ${cuota.total_cuotas} · Saldo ${formatCurrency(cuota.saldo, 'USD')}` : ''"
     size="md"
     @close="emit('close')"
   >

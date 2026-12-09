@@ -1,25 +1,27 @@
 <script setup lang="ts">
 import { formatDate as formatLocalizedDate } from '@/utils/formatters'
-import type { ApprovalListItem, ApprovalQueueFilter, MembershipValidationStatus } from '../types'
+import { ClipboardList } from 'lucide-vue-next'
+import type { ApprovalListItem, MembershipValidationStatus } from '../types'
 
 interface Props {
   approvals: readonly ApprovalListItem[]
   loading: boolean
-  activeFilter: ApprovalQueueFilter
+  mutatingApprovalId: number | null
 }
 
 defineProps<Props>()
 
 const emit = defineEmits<{
   review: [approvalId: number]
+  action: [approvalId: number, action: 'aprobar' | 'rechazar']
 }>()
 
 const statusLabel = (value: MembershipValidationStatus) => ({
   pre_registro: 'Pre-registro',
   biometria_pendiente: 'Firma pendiente',
   documentos_pendientes: 'Documentos pendientes',
-  revision_admin: 'Revision admin',
-  pendiente_activacion: 'Pendiente activacion',
+  revision_admin: 'En revisión',
+  pendiente_activacion: 'Pendiente de activación',
   activa: 'Activa',
   suspendida: 'Suspendida',
   bloqueada_riesgo: 'Bloqueada por riesgo',
@@ -62,9 +64,8 @@ const formatDate = (value: string | null | undefined) => {
 </script>
 
 <template>
-  <div v-if="loading" class="loading-state">
-    <div class="spinner" />
-    <span>Cargando aprobaciones...</span>
+  <div v-if="loading" class="loading-state" aria-busy="true" aria-label="Cargando aprobaciones">
+    <span v-for="n in 5" :key="n" class="skeleton-row" />
   </div>
 
   <div v-else class="table-wrap">
@@ -83,11 +84,8 @@ const formatDate = (value: string | null | undefined) => {
       <tbody>
         <tr v-if="approvals.length === 0">
           <td colspan="7" class="empty-state">
-            {{
-              activeFilter === 'pendientes'
-                ? 'No hay aprobaciones pendientes con los filtros actuales.'
-                : 'No hay aprobaciones historicas para mostrar con los filtros actuales.'
-            }}
+            <ClipboardList :size="30" aria-hidden="true" />
+            <p>No hay aprobaciones para los filtros seleccionados.</p>
           </td>
         </tr>
 
@@ -112,7 +110,11 @@ const formatDate = (value: string | null | undefined) => {
           <td class="td-center">{{ formatDate(approval.created_at) }}</td>
           <td>
             <div class="acciones">
-              <button class="btn-detalle" @click="emit('review', approval.id)">Revisar</button>
+              <button type="button" class="btn-detalle" @click="emit('review', approval.id)">Ver detalle</button>
+              <template v-if="approval.estado_validacion === 'revision_admin'">
+                <button type="button" class="btn-detalle" :disabled="mutatingApprovalId !== null" @click="emit('action', approval.id, 'aprobar')">Aprobar</button>
+                <button type="button" class="btn-detalle" :disabled="mutatingApprovalId !== null" @click="emit('action', approval.id, 'rechazar')">Rechazar</button>
+              </template>
             </div>
           </td>
         </tr>
@@ -124,13 +126,13 @@ const formatDate = (value: string | null | undefined) => {
 <style scoped>
 .loading-state {
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
   gap: 12px;
-  padding: 60px;
+  padding: 20px;
   color: #999;
   font-size: 13px;
 }
+.skeleton-row { display:block; height:45px; width:100%; border-radius:8px; background:#e2e8f0; }
 
 .spinner {
   width: 20px;
@@ -239,8 +241,10 @@ const formatDate = (value: string | null | undefined) => {
 
 .acciones {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
 }
+.acciones button:disabled { opacity:.6; cursor:not-allowed; }
 
 .btn-detalle {
   display: inline-flex;
